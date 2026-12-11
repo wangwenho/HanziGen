@@ -11,18 +11,16 @@ from hanzigen.fonts.coverage import (
     analyze_coverage,
     training_codepoints,
 )
-from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 
 BOX = (100, 0, 900, 800)
-WIDE = (-200, 0, 900, 800)  # sticks out 20% on the left
 ONE, TWO, THREE, FOUR = (ord(c) for c in "一二三四")
 SHE, SHE_COMPAT = 0x793E, 0xFA4C
 
 
 @pytest.fixture
 def fonts(make_font: MakeFont) -> tuple[Path, Path]:
-    target = make_font({ONE: BOX, TWO: None, SHE: WIDE}, name="target")
+    target = make_font({ONE: BOX, TWO: None, SHE: BOX}, name="target")
     reference = make_font({ONE: BOX, TWO: BOX, THREE: BOX, SHE: BOX}, name="reference")
     return target, reference
 
@@ -30,11 +28,9 @@ def fonts(make_font: MakeFont) -> tuple[Path, Path]:
 def test_coverage(fonts: tuple[Path, Path]) -> None:
     target, reference = fonts
 
-    report = analyze_coverage(GlyphRenderer(FontStack(target)), FontStack(reference))
+    report = analyze_coverage(FontStack(target), FontStack(reference))
 
     assert report.trainable == 2
-    assert report.clipped == [SHE]
-    assert report.required_padding == pytest.approx(0.2)
     names = [n for n, _ in preset_tree()]
     assert [c.name for c in report.target.charsets] == names
     assert [c.name for c in report.reference.charsets] == names
@@ -80,14 +76,12 @@ def test_analyze_command(
         for kind in ("missing", "covered"):
             folder = output / font / kind
             assert {p.relative_to(folder) for p in folder.rglob("*.txt")} == expected
-    assert (output / "clipped.txt").read_text(encoding="utf-8") == "社\n"
     saved = json.loads((output / "coverage.json").read_text())
     assert saved["trainable"] == 2
     assert saved["target"]["charsets"]["jp/jis/l1"]["total"] == 2965
     assert saved["reference"]["han"] == 4
     printed = capsys.readouterr().out
     assert "Ready for training: 2 Chinese characters" in printed
-    assert "do not fit" in printed
     assert "covered" in printed
     assert "reference" in printed
     assert "    jp/jis/l1" in printed

@@ -25,7 +25,7 @@ font:
 data:
   # Width and height in pixels.
   img_size: 512
-  # Margin around the em box, as a fraction of its size. `analyze` tells you if
+  # Margin around the em box, as a fraction of its size. Training tells you if
   # it is too small for your font.
   padding: 0.10
   # Share of characters used for training and for validation. Must add up to 1.

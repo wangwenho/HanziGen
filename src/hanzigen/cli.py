@@ -86,7 +86,6 @@ def analyze(config: Config) -> None:
     # Imported here so that `--help` stays fast.
     from hanzigen.fonts.coverage import analyze_coverage
     from hanzigen.fonts.jigmo import DEFAULT_DIR
-    from hanzigen.fonts.render import GlyphRenderer
     from hanzigen.fonts.stack import FontStack
     from hanzigen.paths import RunPaths
 
@@ -95,19 +94,14 @@ def analyze(config: Config) -> None:
         raise FileNotFoundError(
             f"Jigmo is not in {reference}. Download it with: uv run hanzigen fetch"
         )
-    renderer = GlyphRenderer(
-        FontStack(config.font.target),
-        img_size=config.data.img_size,
-        padding=config.data.padding,
-        vertical_center=config.font.vertical_center,
-    )
+    target_fonts = FontStack(config.font.target)
     reference_fonts = FontStack(reference)
-    report = analyze_coverage(renderer, reference_fonts)
+    report = analyze_coverage(target_fonts, reference_fonts)
     output_dir = RunPaths(config.name).coverage_dir
     report.save(output_dir)
 
     for label, fonts, coverage in (
-        ("Target", renderer.fonts, report.target),
+        ("Target", target_fonts, report.target),
         ("Reference", reference_fonts, report.reference),
     ):
         files = ", ".join(path.name for path in fonts.paths)
@@ -119,13 +113,6 @@ def analyze(config: Config) -> None:
             "Not usable: there is no Chinese character that both this font and "
             "the reference font have, so there is nothing to learn from."
         )
-    if report.clipped:
-        examples = "".join(chr(c) for c in report.clipped[:10])
-        print(
-            f"Warning: {len(report.clipped)} glyphs do not fit in the image "
-            f"({examples}). Set data.padding to {report.required_padding:.2f} or more."
-        )
-
     print()
     print_coverage(report.target.charsets, report.reference.charsets)
     print()

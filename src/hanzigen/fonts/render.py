@@ -9,6 +9,9 @@ the advance width is centred; vertically the middle of the typographic ascender
 and descender.
 """
 
+import math
+from collections.abc import Iterable
+
 import numpy as np
 from fontTools.misc.transform import Transform
 from fontTools.pens.freetypePen import FreeTypePen
@@ -49,6 +52,20 @@ class GlyphRenderer:
         x_min, y_min, x_max, y_max = glyph.bounds
         reach = max(x - x_min, x_max - x, y - y_min, y_max - y)
         return max(0.0, reach / glyph.metrics.units_per_em - 0.5)
+
+    def find_clipped(self, codepoints: Iterable[int]) -> tuple[list[int], float]:
+        """The code points that do not fit in the image, and the smallest
+        padding (rounded up to 0.01) at which all of them would."""
+        clipped, widest = [], 0.0
+        for codepoint in codepoints:
+            glyph = self.fonts.glyph(codepoint)
+            if glyph is None:
+                continue
+            needed = self.required_padding(glyph)
+            widest = max(widest, needed)
+            if needed > self.padding:
+                clipped.append(codepoint)
+        return clipped, math.ceil(widest * 100) / 100
 
     def render(self, codepoint: int) -> np.ndarray | None:
         """Ink coverage in [0, 1], shape (img_size, img_size), first row on top."""

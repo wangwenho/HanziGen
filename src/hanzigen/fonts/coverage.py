@@ -1,7 +1,6 @@
 """Which characters the target and reference fonts have."""
 
 import json
-import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,7 +11,6 @@ from hanzigen.charsets.registry import (
     load_charset,
     preset_tree,
 )
-from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 
 
@@ -126,22 +124,15 @@ class CoverageReport:
     reference: FontCoverage
     trainable: int
     """Number of Han ideographs available for training."""
-    clipped: list[int]
-    """Code points of the target font that do not fit in the canvas."""
-    required_padding: float
-    """Smallest padding at which nothing is clipped, rounded up to 0.01."""
 
     def save(self, directory: Path) -> None:
-        """Write `coverage.json`, `clipped.txt`, and the lists of both fonts."""
+        """Write `coverage.json` and the character lists of both fonts."""
         directory.mkdir(parents=True, exist_ok=True)
-        _write_charset(directory / "clipped.txt", self.clipped)
         self.target.save_lists(directory / "target")
         self.reference.save_lists(directory / "reference")
 
         report = {
             "trainable": self.trainable,
-            "clipped": len(self.clipped),
-            "required_padding": self.required_padding,
             "target": {"han": self.target.han, "charsets": self.target.counts()},
             "reference": {
                 "han": self.reference.han,
@@ -153,20 +144,9 @@ class CoverageReport:
         )
 
 
-def analyze_coverage(renderer: GlyphRenderer, reference: FontStack) -> CoverageReport:
-    """Compare both fonts against every preset. `renderer` draws the target."""
-    target = renderer.fonts
-
-    has, clipped, widest = set(), [], 0.0
-    for codepoint in sorted(target.codepoints() & han_codepoints()):
-        glyph = target.glyph(codepoint)
-        if glyph is None:
-            continue
-        has.add(codepoint)
-        needed = renderer.required_padding(glyph)
-        widest = max(widest, needed)
-        if needed > renderer.padding:
-            clipped.append(codepoint)
+def analyze_coverage(target: FontStack, reference: FontStack) -> CoverageReport:
+    """Compare both fonts against every preset."""
+    has = {c for c in target.codepoints() & han_codepoints() if target.glyph(c)}
 
     return CoverageReport(
         target=FontCoverage.of(has),
@@ -174,6 +154,4 @@ def analyze_coverage(renderer: GlyphRenderer, reference: FontStack) -> CoverageR
         # outline takes too long, so its character map is trusted.
         reference=FontCoverage.of(reference.codepoints() & han_codepoints()),
         trainable=len(training_codepoints(target, reference)),
-        clipped=clipped,
-        required_padding=math.ceil(widest * 100) / 100,
     )

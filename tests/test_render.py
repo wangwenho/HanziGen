@@ -80,6 +80,17 @@ def test_required_padding(make_font: MakeFont, box, padding: float) -> None:
     assert r.required_padding(glyph) == pytest.approx(padding)
 
 
+def test_find_clipped(make_font: MakeFont) -> None:
+    wide = (-200, -120, 1000, 880)  # sticks out 20% on the left
+    glyphs = {0x4E00: FULL_EM, 0x4E8C: wide, 0x4E09: None}
+    r = renderer(make_font, glyphs)  # padding 0.25 is enough
+
+    assert r.find_clipped(glyphs) == ([], 0.2)
+
+    r.padding = 0.1
+    assert r.find_clipped(glyphs) == ([0x4E8C], 0.2)
+
+
 def test_missing_and_empty_glyphs(make_font: MakeFont) -> None:
     r = renderer(make_font, {0x4E00: FULL_EM, 0x4E8C: None})
 
