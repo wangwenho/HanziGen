@@ -9,23 +9,28 @@ wheels/
 # Virtual environments
 .venv
 
-# Font resources
-fonts*/
+# Tool caches
+.pytest_cache/
+.ruff_cache/
 
-# Datasets
-data*/
+# A leading "/" matches only at the repository root, so packages with the
+# same name under src/hanzigen/ (fonts, data) are not ignored.
 
-# Charsets
-charsets/jf7000_coverage/
-charsets/unihan_coverage/
-charsets/splits/
+# Fonts
+/data/
 
-# Training logs
-checkpoints*/
-runs*/
+# Training, generation and evaluation outputs
+/outputs/
+/mlruns/
+mlruns.db
 
-# Generated samples
-samples*/
+# v1 outputs
+/checkpoints*/
+/runs*/
+/samples*/
+
+# Private development notes
+/docs/
 
 # System files
 .vscode/
