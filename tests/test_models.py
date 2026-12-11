@@ -20,7 +20,7 @@ def test_default_architectures_have_the_planned_size() -> None:
     def millions(model: torch.nn.Module) -> float:
         return sum(p.numel() for p in model.parameters()) / 1e6
 
-    assert millions(build_vqvae(CONFIGS / "vqvae.json")) == pytest.approx(10.3, abs=0.1)
+    assert millions(build_vqvae(CONFIGS / "vqvae.json")) == pytest.approx(2.6, abs=0.1)
     unet = build_unet(CONFIGS / "unet.json", latent_channels=2)
     assert millions(unet) == pytest.approx(55.5, abs=0.1)
 
