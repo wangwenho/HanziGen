@@ -1,96 +1,64 @@
-"""Load character sets and normalize compatibility ideographs.
+"""Character set presets and code point helpers.
 
-Presets form a tree of group, standard and level. `data/` holds one file per
-level, e.g. `data/jp/jis/l1.txt`; `jp/jis` stands for all the JIS levels, and
-`jp` for everything used in Japan. A standard without levels has a single file
-named `all.txt`. The `unicode` group is not tied to a region.
-
-The files keep the code points of their source standard, including CJK
-compatibility ideographs, and coverage is counted in code points: a font needs a
-glyph for each of them. `canonical` maps a compatibility ideograph to its
-unified twin, for the places where the two must be treated as one.
+Presets form a tree such as `jp` > `jp/jis` > `jp/jis/l1`. Every leaf is a file
+in `data/`; every other node stands for all the leaves below it.
 """
 
 import unicodedata
-from collections.abc import Sequence
 from functools import cache
 from pathlib import Path
 
 DATA_DIR = Path(__file__).parent / "data"
 
-# Each name stands for the presets listed under it. Names that are not keys here
-# are files.
-GROUPS = {
-    "unicode": ("unicode/core2020", "unicode/unihan"),
-    "unicode/core2020": ("unicode/core2020/all",),
-    # Every Han ideograph in Unicode, split by block: the order in which they
-    # were added, not how common they are.
-    "unicode/unihan": (
-        "unicode/unihan/basic",
-        "unicode/unihan/ext_a",
-        "unicode/unihan/ext_b",
-        "unicode/unihan/ext_c",
-        "unicode/unihan/ext_d",
-        "unicode/unihan/ext_e",
-        "unicode/unihan/ext_f",
-        "unicode/unihan/ext_g",
-        "unicode/unihan/ext_h",
-        "unicode/unihan/ext_i",
-        "unicode/unihan/ext_j",
-        "unicode/unihan/compat",
-        "unicode/unihan/compat_supp",
-    ),
-    "tw": ("tw/big5", "tw/moe", "tw/jf7000"),
-    # justfont's set: a base pack and extension packs, not levels of frequency.
-    "tw/jf7000": (
-        "tw/jf7000/base",
-        "tw/jf7000/ext_taiwan",
-        "tw/jf7000/ext_naming",
-        "tw/jf7000/ext_cantonese",
-        "tw/jf7000/ext_japan",
-    ),
-    "tw/big5": ("tw/big5/l1", "tw/big5/l2"),
-    "tw/moe": ("tw/moe/l1", "tw/moe/l2", "tw/moe/l3"),
-    "cn": ("cn/gb2312", "cn/tgh"),
-    "cn/gb2312": ("cn/gb2312/l1", "cn/gb2312/l2"),
-    "cn/tgh": ("cn/tgh/l1", "cn/tgh/l2", "cn/tgh/l3"),
-    # Hong Kong uses Big5 plus its own supplement. Its Big5 files are a copy of
-    # Taiwan's, so that every region holds all its characters in its own folder.
-    "hk": ("hk/big5", "hk/hkscs"),
-    "hk/big5": ("hk/big5/l1", "hk/big5/l2"),
-    "hk/hkscs": ("hk/hkscs/all",),
-    "jp": ("jp/jis", "jp/joyo", "jp/jinmeiyo"),
-    "jp/jis": ("jp/jis/l1", "jp/jis/l2", "jp/jis/l3", "jp/jis/l4"),
-    "jp/joyo": ("jp/joyo/all",),
-    "jp/jinmeiyo": ("jp/jinmeiyo/all",),
-    "kr": ("kr/ksx1001", "kr/edu"),
-    "kr/ksx1001": ("kr/ksx1001/all",),
-    "kr/edu": ("kr/edu/all",),
+# group -> standard -> files, in the order they are listed to the user
+TREE = {
+    "unicode": {
+        "core2020": ("all",),
+        # Unicode blocks: the order characters were added, not how common they are.
+        "unihan": (
+            "basic",
+            *(f"ext_{letter}" for letter in "abcdefghij"),
+            "compat",
+            "compat_supp",
+        ),
+    },
+    "tw": {
+        "big5": ("l1", "l2"),
+        "moe": ("l1", "l2", "l3"),
+        "jf7000": ("base", "ext_taiwan", "ext_naming", "ext_cantonese", "ext_japan"),
+    },
+    "cn": {"gb2312": ("l1", "l2"), "tgh": ("l1", "l2", "l3")},
+    # Hong Kong's Big5 files are a copy of Taiwan's: a region only uses its own.
+    "hk": {"big5": ("l1", "l2"), "hkscs": ("all",)},
+    "jp": {"jis": ("l1", "l2", "l3", "l4"), "joyo": ("all",), "jinmeiyo": ("all",)},
+    "kr": {"ksx1001": ("all",), "edu": ("all",)},
 }
-TOP_LEVEL = ("unicode", "tw", "cn", "hk", "jp", "kr")
 
 
-def preset_tree() -> list[tuple[str, int]]:
-    """Every preset with its depth, each group followed by its members."""
+def _flatten() -> tuple[dict[str, int], dict[str, list[str]]]:
+    depths, files = {}, {}
+    for group, standards in TREE.items():
+        depths[group], files[group] = 0, []
+        for standard, parts in standards.items():
+            name = f"{group}/{standard}"
+            leaves = [f"{name}/{part}" for part in parts]
+            depths[name], files[name] = 1, leaves
+            files[group] += leaves
+            depths |= dict.fromkeys(leaves, 2)
+            files |= {leaf: [leaf] for leaf in leaves}
+    return depths, files
 
-    def walk(name: str, depth: int) -> list[tuple[str, int]]:
-        rows = [(name, depth)]
-        for member in GROUPS.get(name, ()):
-            rows += walk(member, depth + 1)
-        return rows
 
-    return [row for name in TOP_LEVEL for row in walk(name, 0)]
+# PRESETS maps every preset name to its depth, parents before children.
+PRESETS, _FILES = _flatten()
 
 
-def files_of(name: str) -> list[str]:
-    """The files behind a preset; a custom path is returned as it is."""
-    if name not in GROUPS:
-        return [name]
-    return [file for member in GROUPS[name] for file in files_of(member)]
+def files_of(preset: str) -> list[str]:
+    return _FILES[preset]
 
 
 def canonical(codepoint: int) -> int:
-    """The NFC form, e.g. U+FA4C becomes U+793E."""
+    """NFC form: maps a compatibility ideograph (U+FA4C) to its twin (U+793E)."""
     return ord(unicodedata.normalize("NFC", chr(codepoint)))
 
 
@@ -108,23 +76,21 @@ def read_charset(path: Path) -> list[int]:
     return sorted(codepoints)
 
 
-def load_parts(charsets: Sequence[str | Path]) -> dict[str, list[int]]:
-    """Code points of each file behind the given names, keyed by name.
-
-    A name is a region ("jp"), a standard ("jp/jis"), a level ("jp/jis/l1"),
-    or the path of a custom file.
-    """
-    parts = {}
-    for charset in charsets:
-        for name in files_of(str(charset)):
-            preset = DATA_DIR / f"{name}.txt"
-            parts[name] = read_charset(preset if preset.is_file() else Path(name))
-    return parts
+@cache
+def _read_preset_file(name: str) -> frozenset[int]:
+    return frozenset(read_charset(DATA_DIR / f"{name}.txt"))
 
 
 def load_charset(*charsets: str | Path) -> list[int]:
-    """All code points of the given charsets, without duplicates."""
-    return sorted(set().union(*load_parts(charsets).values()))
+    """Sorted union of presets and custom charset files."""
+    codepoints: set[int] = set()
+    for charset in charsets:
+        if str(charset) in PRESETS:
+            for name in files_of(str(charset)):
+                codepoints |= _read_preset_file(name)
+        else:
+            codepoints.update(read_charset(Path(charset)))
+    return sorted(codepoints)
 
 
 @cache

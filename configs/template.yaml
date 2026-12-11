@@ -16,10 +16,6 @@ font:
   # Font that shows the model each character's structure: a font file or folder.
   # To download Jigmo to this location, run: uv run hanzigen fetch
   reference: data/fonts/jigmo
-  # Height of your font, in font units, to place in the middle of the image.
-  # null uses the middle of the typographic ascender and descender. Set it only
-  # if glyphs come out too high or too low.
-  vertical_center: null
 
 # Glyph images used for training.
 data:
@@ -28,6 +24,10 @@ data:
   # Margin around the em box, as a fraction of its size. Training tells you if
   # it is too small for your font.
   padding: 0.10
+  # Height of your font, in font units, to place in the middle of the image.
+  # null uses the middle of the typographic ascender and descender. Set it only
+  # if glyphs come out too high or too low.
+  vertical_center: null
   # Share of characters used for training and for validation. Must add up to 1.
   split_ratios: [0.8, 0.2]
   split_seed: 2025

@@ -1,18 +1,16 @@
 from pathlib import Path
-from typing import get_args
 
 import pytest
 
 from hanzigen.charsets.registry import (
     DATA_DIR,
-    GROUPS,
+    PRESETS,
+    TREE,
     canonical,
+    files_of,
     load_charset,
-    load_parts,
-    preset_tree,
     read_charset,
 )
-from hanzigen.config import Charset
 
 
 @pytest.mark.parametrize(
@@ -41,31 +39,23 @@ def test_preset_size(name: str, codepoints: int) -> None:
     assert len(load_charset(name)) == codepoints
 
 
-def test_every_preset_in_the_config_has_a_file() -> None:
-    for name in get_args(Charset):
-        assert load_charset(name)
+def test_leaves_and_data_files_match() -> None:
+    files = {
+        p.relative_to(DATA_DIR).with_suffix("").as_posix()
+        for p in DATA_DIR.rglob("*.txt")
+    }
+
+    assert {leaf for name in PRESETS for leaf in files_of(name)} == files
 
 
-def test_every_data_file_can_be_chosen() -> None:
-    files = {p.relative_to(DATA_DIR).with_suffix("") for p in DATA_DIR.rglob("*.txt")}
-
-    assert {f.as_posix() for f in files} | set(GROUPS) == set(get_args(Charset))
+def test_preset_depths() -> None:
+    assert (PRESETS["jp"], PRESETS["jp/jis"], PRESETS["jp/jis/l1"]) == (0, 1, 2)
 
 
-def test_preset_tree_covers_every_preset() -> None:
-    assert {name for name, _ in preset_tree()} == set(get_args(Charset))
-
-
-def test_preset_tree_depth() -> None:
-    depths = dict(preset_tree())
-
-    assert (depths["jp"], depths["jp/jis"], depths["jp/jis/l1"]) == (0, 1, 2)
-
-
-def test_group_is_split_into_its_files() -> None:
-    assert list(load_parts(["tw/big5"])) == ["tw/big5/l1", "tw/big5/l2"]
-    assert list(load_parts(["hk"])) == ["hk/big5/l1", "hk/big5/l2", "hk/hkscs/all"]
-    assert list(load_parts(["jp/joyo"])) == ["jp/joyo/all"]
+def test_group_stands_for_its_files() -> None:
+    assert files_of("tw/big5") == ["tw/big5/l1", "tw/big5/l2"]
+    assert files_of("hk") == ["hk/big5/l1", "hk/big5/l2", "hk/hkscs/all"]
+    assert files_of("jp/joyo") == ["jp/joyo/all"]
 
 
 @pytest.mark.parametrize("level", ["l1", "l2"])
@@ -76,17 +66,9 @@ def test_both_copies_of_big5_are_identical(level: str) -> None:
     assert hong_kong.read_bytes() == taiwan.read_bytes()
 
 
-@pytest.mark.parametrize("region", ["unicode", "tw", "cn", "hk", "jp", "kr"])
+@pytest.mark.parametrize("region", TREE)
 def test_a_region_only_uses_its_own_folder(region: str) -> None:
-    files = {p.relative_to(DATA_DIR) for p in (DATA_DIR / region).rglob("*.txt")}
-
-    assert set(load_parts([region])) == {f.with_suffix("").as_posix() for f in files}
-
-
-def test_every_file_is_at_the_same_depth() -> None:
-    files = [p.relative_to(DATA_DIR) for p in DATA_DIR.rglob("*.txt")]
-
-    assert {len(f.parts) for f in files} == {3}
+    assert all(leaf.startswith(f"{region}/") for leaf in files_of(region))
 
 
 def test_overlapping_charsets_are_merged() -> None:

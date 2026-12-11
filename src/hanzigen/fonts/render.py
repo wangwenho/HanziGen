@@ -1,12 +1,8 @@
 """Render glyphs relative to their em box.
 
-Every glyph of a font is placed with the same scale and baseline, so relative
-sizes and positions survive, and the transform can be inverted to turn a
-generated image back into font units.
-
-The canvas is the em box plus `padding` on each side. Horizontally the middle of
-the advance width is centred; vertically the middle of the typographic ascender
-and descender.
+All glyphs of a font share one scale and baseline, so their relative size and
+position survive, and generated images can be mapped back to font units. The
+canvas is the em box plus `padding` on each side.
 """
 
 import math
@@ -54,8 +50,8 @@ class GlyphRenderer:
         return max(0.0, reach / glyph.metrics.units_per_em - 0.5)
 
     def find_clipped(self, codepoints: Iterable[int]) -> tuple[list[int], float]:
-        """The code points that do not fit in the image, and the smallest
-        padding (rounded up to 0.01) at which all of them would."""
+        """Return the clipped code points, and the padding (rounded up to 0.01)
+        that would fit all of them."""
         clipped, widest = [], 0.0
         for codepoint in codepoints:
             glyph = self.fonts.glyph(codepoint)
@@ -68,7 +64,7 @@ class GlyphRenderer:
         return clipped, math.ceil(widest * 100) / 100
 
     def render(self, codepoint: int) -> np.ndarray | None:
-        """Ink coverage in [0, 1], shape (img_size, img_size), first row on top."""
+        """Ink coverage in [0, 1], shape (img_size, img_size), top row first."""
         glyph = self.fonts.glyph(codepoint)
         if glyph is None:
             return None

@@ -1,1 +1,1 @@
-"""Character sets, identified by code point."""
+"""Character sets."""

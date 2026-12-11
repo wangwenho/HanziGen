@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hanzigen.charsets.registry import (
-    GROUPS,
+    PRESETS,
     canonical,
+    files_of,
     han_codepoints,
     load_charset,
-    preset_tree,
 )
 from hanzigen.fonts.stack import FontStack
 
@@ -17,8 +17,7 @@ from hanzigen.fonts.stack import FontStack
 def reference_codepoint(reference: FontStack, codepoint: int) -> int | None:
     """The code point to draw as the reference for `codepoint`.
 
-    Compatibility ideographs fall back to their unified twin when the reference
-    font does not have them.
+    Compatibility ideographs fall back to their unified twin.
     """
     for candidate in (codepoint, canonical(codepoint)):
         if reference.glyph(candidate) is not None:
@@ -26,40 +25,38 @@ def reference_codepoint(reference: FontStack, codepoint: int) -> int | None:
     return None
 
 
-def training_codepoints(target: FontStack, reference: FontStack) -> list[int]:
-    """Every Han ideograph both fonts can draw. Not limited by the charset."""
-    return sorted(
-        codepoint
-        for codepoint in target.codepoints() & han_codepoints()
-        if target.glyph(codepoint) is not None
-        and reference_codepoint(reference, codepoint) is not None
-    )
+def drawable_han(fonts: FontStack) -> set[int]:
+    """Han ideographs with a visible glyph."""
+    return {c for c in fonts.codepoints() & han_codepoints() if fonts.glyph(c)}
 
 
-def _write_charset(path: Path, codepoints: list[int]) -> None:
-    path.write_text("".join(f"{chr(c)}\n" for c in codepoints), encoding="utf-8")
+def training_codepoints(drawable: set[int], reference: FontStack) -> list[int]:
+    """The target's Han ideographs that the reference can draw too.
+
+    The selected charset does not limit what is used for training.
+    """
+    return sorted(c for c in drawable if reference_codepoint(reference, c) is not None)
 
 
 @dataclass(frozen=True)
 class CharsetCoverage:
-    """The code points of one charset, split by whether the font has them."""
+    """One charset, split by whether the font has each code point."""
 
     name: str
     covered: list[int]
     missing: list[int]
-    depth: int = 0
-    """Level in the preset tree: 0 for a region, 1 for a standard, and so on."""
 
     @classmethod
-    def of(
-        cls, name: str, codepoints: list[int], has: set[int], depth: int = 0
-    ) -> "CharsetCoverage":
+    def of(cls, name: str, codepoints: list[int], has: set[int]) -> "CharsetCoverage":
         return cls(
             name=name,
             covered=[c for c in codepoints if c in has],
             missing=[c for c in codepoints if c not in has],
-            depth=depth,
         )
+
+    @property
+    def depth(self) -> int:
+        return PRESETS.get(self.name, 0)
 
     @property
     def total(self) -> int:
@@ -76,7 +73,6 @@ class FontCoverage:
     """How much of every preset one font has."""
 
     han: int
-    """Number of Han ideographs in the font."""
     charsets: list[CharsetCoverage]
 
     @classmethod
@@ -85,73 +81,58 @@ class FontCoverage:
         return cls(
             han=len(has),
             charsets=[
-                CharsetCoverage.of(name, load_charset(name), has, depth)
-                for name, depth in preset_tree()
+                CharsetCoverage.of(name, load_charset(name), has) for name in PRESETS
             ],
         )
 
     def counts(self) -> dict[str, dict[str, int]]:
         return {
-            charset.name: {
-                "total": charset.total,
-                "covered": len(charset.covered),
-                "missing": len(charset.missing),
+            c.name: {
+                "total": c.total,
+                "covered": len(c.covered),
+                "missing": len(c.missing),
             }
-            for charset in self.charsets
+            for c in self.charsets
         }
 
     def save_lists(self, directory: Path) -> None:
-        """Write `missing/` and `covered/`, laid out like the charset files.
-
-        So `missing/jp/joyo/all.txt` holds the characters of `jp/joyo` the font
-        lacks. Regions and standards have no file of their own.
-        """
+        """Write `covered/` and `missing/`, laid out like the charset files."""
         for charset in self.charsets:
-            if charset.name in GROUPS:
-                continue
-            lists = {"covered": charset.covered, "missing": charset.missing}
-            for kind, codepoints in lists.items():
+            if files_of(charset.name) != [charset.name]:
+                continue  # only leaves have a file
+            for kind, codepoints in (
+                ("covered", charset.covered),
+                ("missing", charset.missing),
+            ):
                 path = directory / kind / f"{charset.name}.txt"
                 path.parent.mkdir(parents=True, exist_ok=True)
-                _write_charset(path, codepoints)
+                text = "".join(f"{chr(c)}\n" for c in codepoints)
+                path.write_text(text, encoding="utf-8")
 
 
 @dataclass(frozen=True)
 class CoverageReport:
-    """What the two fonts have. It does not depend on what will be generated."""
-
     target: FontCoverage
     reference: FontCoverage
     trainable: int
     """Number of Han ideographs available for training."""
 
     def save(self, directory: Path) -> None:
-        """Write `coverage.json` and the character lists of both fonts."""
         directory.mkdir(parents=True, exist_ok=True)
-        self.target.save_lists(directory / "target")
-        self.reference.save_lists(directory / "reference")
-
-        report = {
-            "trainable": self.trainable,
-            "target": {"han": self.target.han, "charsets": self.target.counts()},
-            "reference": {
-                "han": self.reference.han,
-                "charsets": self.reference.counts(),
-            },
-        }
+        report: dict[str, object] = {"trainable": self.trainable}
+        for label, font in (("target", self.target), ("reference", self.reference)):
+            font.save_lists(directory / label)
+            report[label] = {"han": font.han, "charsets": font.counts()}
         (directory / "coverage.json").write_text(
             json.dumps(report, indent=2) + "\n", encoding="utf-8"
         )
 
 
 def analyze_coverage(target: FontStack, reference: FontStack) -> CoverageReport:
-    """Compare both fonts against every preset."""
-    has = {c for c in target.codepoints() & han_codepoints() if target.glyph(c)}
-
+    drawable = drawable_han(target)
     return CoverageReport(
-        target=FontCoverage.of(has),
-        # The reference font has around 100,000 characters, and reading every
-        # outline takes too long, so its character map is trusted.
+        target=FontCoverage.of(drawable),
+        # Reading all ~100,000 outlines of the reference is slow, so trust its cmap.
         reference=FontCoverage.of(reference.codepoints() & han_codepoints()),
-        trainable=len(training_codepoints(target, reference)),
+        trainable=len(training_codepoints(drawable, reference)),
     )

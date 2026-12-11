@@ -1,1 +1,1 @@
-"""HanziGen: fill in the missing Chinese characters of a font."""
+"""Fill in the missing Chinese characters of a font."""

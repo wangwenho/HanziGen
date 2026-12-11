@@ -1,4 +1,4 @@
-"""Where outputs go. No other module builds output paths."""
+"""Output locations. No other module builds output paths."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,9 +10,5 @@ class RunPaths:
     root: Path = Path("outputs")
 
     @property
-    def run_dir(self) -> Path:
-        return self.root / self.name
-
-    @property
     def coverage_dir(self) -> Path:
-        return self.run_dir / "coverage"
+        return self.root / self.name / "coverage"

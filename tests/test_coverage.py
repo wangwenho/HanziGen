@@ -4,18 +4,18 @@ from pathlib import Path
 import pytest
 from conftest import MakeFont
 
-from hanzigen.charsets.registry import DATA_DIR, preset_tree
-from hanzigen.cli import coverage_color, main
+from hanzigen.charsets.registry import DATA_DIR, PRESETS
+from hanzigen.cli import main
 from hanzigen.fonts.coverage import (
     CharsetCoverage,
     analyze_coverage,
     training_codepoints,
 )
 from hanzigen.fonts.stack import FontStack
+from hanzigen.tables import coverage_color
 
 BOX = (100, 0, 900, 800)
-ONE, TWO, THREE, FOUR = (ord(c) for c in "一二三四")
-SHE, SHE_COMPAT = 0x793E, 0xFA4C
+ONE, TWO, THREE, SHE = (ord(c) for c in "一二三社")
 
 
 @pytest.fixture
@@ -31,23 +31,19 @@ def test_coverage(fonts: tuple[Path, Path]) -> None:
     report = analyze_coverage(FontStack(target), FontStack(reference))
 
     assert report.trainable == 2
-    names = [n for n, _ in preset_tree()]
-    assert [c.name for c in report.target.charsets] == names
-    assert [c.name for c in report.reference.charsets] == names
-    # The target has 一 and 社, both of which are in Core 2020. TWO has an empty
-    # glyph, and a compatibility ideograph is a code point of its own.
-    core2020 = {c.name: c for c in report.target.charsets}["unicode/core2020"]
-    assert core2020.covered == [ONE, SHE]
-    assert TWO in core2020.missing
     assert (report.target.han, report.reference.han) == (2, 4)
+    target_core = {c.name: c for c in report.target.charsets}["unicode/core2020"]
+    assert [c.name for c in report.target.charsets] == list(PRESETS)
+    assert target_core.covered == [ONE, SHE]
+    assert TWO in target_core.missing  # its glyph is empty
     reference_core = {c.name: c for c in report.reference.charsets}["unicode/core2020"]
     assert reference_core.covered == sorted([ONE, TWO, THREE, SHE])
 
 
-def test_training_set_needs_both_fonts(fonts: tuple[Path, Path]) -> None:
-    target, reference = fonts
+def test_training_set_needs_both_fonts(make_font: MakeFont) -> None:
+    reference = FontStack(make_font({ONE: BOX}, name="reference"))
 
-    assert training_codepoints(FontStack(target), FontStack(reference)) == [ONE, SHE]
+    assert training_codepoints({ONE, TWO}, reference) == [ONE]
 
 
 def test_analyze_command(
@@ -70,7 +66,7 @@ def test_analyze_command(
 
     assert code == 0
     output = tmp_path / "outputs" / "demo" / "coverage"
-    # Both fonts get `missing/` and `covered/`, which mirror the charset files.
+    # `covered/` and `missing/` mirror the charset files.
     expected = {p.relative_to(DATA_DIR) for p in DATA_DIR.rglob("*.txt")}
     for font in ("target", "reference"):
         for kind in ("missing", "covered"):
@@ -149,7 +145,10 @@ def test_missing_jigmo_says_how_to_get_it(
 def test_missing_font_folder(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = main(["analyze", "--name=demo", f"--font.target={tmp_path}"])
+    # Set the reference too: the default only exists where Jigmo was fetched.
+    flags = [f"--font.target={tmp_path}", f"--font.reference={tmp_path}"]
+
+    code = main(["analyze", "--name=demo", *flags])
 
     assert code == 1
     assert "no font file" in capsys.readouterr().err

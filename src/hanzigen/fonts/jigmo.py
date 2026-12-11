@@ -1,7 +1,4 @@
-"""Download the Jigmo reference font (CC0 1.0).
-
-https://kamichikoichi.github.io/jigmo/
-"""
+"""The Jigmo reference font (CC0 1.0): https://kamichikoichi.github.io/jigmo/"""
 
 import hashlib
 import shutil
@@ -14,6 +11,14 @@ URL = "https://kamichikoichi.github.io/jigmo/Jigmo-20250912.zip"
 SHA256 = "5744c7386d129475d87607ca66d043c8793c65448adeaedc921b6931890e5d0b"
 FONT_FILES = ("Jigmo.ttf", "Jigmo2.ttf", "Jigmo3.ttf")
 DEFAULT_DIR = Path("data/fonts/jigmo")
+
+
+def check_reference(path: Path) -> None:
+    """Explain how to get Jigmo if it is the configured reference but missing."""
+    if path == DEFAULT_DIR and not path.exists():
+        raise FileNotFoundError(
+            f"Jigmo is not in {path}. Download it with: uv run hanzigen fetch"
+        )
 
 
 def ensure_jigmo(directory: Path = DEFAULT_DIR) -> Path:
@@ -47,8 +52,7 @@ def extract(archive: Path, directory: Path) -> None:
             name = Path(info.filename).name
             if info.is_dir() or Path(name).suffix not in {".ttf", ".txt"}:
                 continue
-            # Write to a temporary name so an interrupted run leaves no
-            # half-written font behind.
+            # An interrupted run must not leave a half-written font behind.
             partial = directory / f"{name}.part"
             with zipped.open(info) as source, partial.open("wb") as target:
                 shutil.copyfileobj(source, target)

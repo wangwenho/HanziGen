@@ -9,11 +9,8 @@ from hanzigen.charsets.registry import canonical
 def split_codepoints(
     codepoints: list[int], ratios: tuple[float, float], seed: int
 ) -> tuple[list[int], list[int]]:
-    """Return (train, val).
-
-    A compatibility ideograph and its unified twin look nearly identical, so
-    they always go to the same side. Otherwise validation would leak.
-    """
+    """Return (train, val)."""
+    # Compatibility twins look alike, so splitting them would leak into validation.
     groups: defaultdict[int, list[int]] = defaultdict(list)
     for codepoint in codepoints:
         groups[canonical(codepoint)].append(codepoint)

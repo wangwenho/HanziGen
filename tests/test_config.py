@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from hanzigen.config import Config, FontConfig, load_config
 
+TEMPLATE = Path(__file__).parent.parent / "configs" / "template.yaml"
 MINIMAL = """
 name: my-font
 font:
@@ -17,9 +18,6 @@ def write(tmp_path: Path, text: str) -> Path:
     path = tmp_path / "config.yaml"
     path.write_text(text, encoding="utf-8")
     return path
-
-
-TEMPLATE = Path(__file__).parent.parent / "configs" / "template.yaml"
 
 
 def test_template_shows_the_defaults() -> None:
@@ -76,7 +74,7 @@ def test_charset_accepts_a_custom_file(tmp_path: Path) -> None:
         write(tmp_path, MINIMAL + f"inference:\n  charset: {charset}\n")
     )
 
-    assert config.inference.charset == [charset]
+    assert config.inference.charset == [str(charset)]
 
 
 @pytest.mark.parametrize(

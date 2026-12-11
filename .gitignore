@@ -13,8 +13,7 @@ wheels/
 .pytest_cache/
 .ruff_cache/
 
-# A leading "/" matches only at the repository root, so packages with the
-# same name under src/hanzigen/ (fonts, data) are not ignored.
+# Anchored with "/" so that src/hanzigen/data and fonts are not ignored.
 
 # Fonts
 /data/

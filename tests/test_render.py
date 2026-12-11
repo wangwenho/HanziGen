@@ -7,9 +7,7 @@ from conftest import MakeFont
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 
-# The em box of the test fonts spans x 0..1000 and y -120..880; its middle is
-# (500, 380). With padding 0.25 the canvas is 1500 units wide, so 150 px means
-# 10 units per pixel.
+# With padding 0.25 the canvas is 1500 font units wide: 10 units per pixel.
 FULL_EM = (0, -120, 1000, 880)
 SIZE = 150
 PADDING = 0.25

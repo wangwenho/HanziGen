@@ -1,8 +1,4 @@
-"""One or more font files used as a single font.
-
-Large fonts such as Jigmo are split into several files. For each code point the
-first file (sorted by name) that has a visible glyph wins.
-"""
+"""Several font files used as one font, e.g. the three files of Jigmo."""
 
 import os
 from dataclasses import dataclass
@@ -13,8 +9,6 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
 FONT_SUFFIXES = {".ttf", ".otf", ".ttc"}
-
-Bounds = tuple[float, float, float, float]
 
 
 def find_font_files(path: Path) -> list[Path]:
@@ -42,73 +36,87 @@ class Metrics:
 
 @dataclass(frozen=True)
 class Glyph:
-    """A visible glyph and where it comes from."""
+    """A glyph with visible ink."""
 
     glyph_set: Any
     name: str
     advance: int
-    bounds: Bounds
+    bounds: tuple[float, float, float, float]
     metrics: Metrics
 
 
+@dataclass(frozen=True)
+class _Face:
+    """One opened font file."""
+
+    cmap: dict[int, str]
+    glyph_set: Any
+    hmtx: Any
+    metrics: Metrics
+
+    @classmethod
+    def open(cls, path: Path) -> "_Face":
+        font = TTFont(path, fontNumber=0)
+        return cls(
+            cmap=font.getBestCmap() or {},
+            glyph_set=font.getGlyphSet(),
+            hmtx=font["hmtx"],
+            metrics=_read_metrics(font),
+        )
+
+
 class FontStack:
+    """For each code point, the first file (by name) with a visible glyph wins."""
+
     def __init__(self, path: Path) -> None:
         self.paths = find_font_files(path)
-        self._fonts: list[TTFont] = []
+        self._faces: list[_Face] = []
         self._pid: int | None = None
 
     def __getstate__(self) -> dict[str, Any]:
-        # Open fonts cannot be sent to a DataLoader worker; it reopens them.
-        return {"paths": self.paths, "_fonts": [], "_pid": None}
+        # Open files cannot be pickled to a DataLoader worker.
+        return {"paths": self.paths, "_faces": [], "_pid": None}
 
-    def _load(self) -> list[TTFont]:
-        # A forked worker must not share file handles with its parent, so every
-        # process opens the fonts once for itself.
+    def _open_faces(self) -> list[_Face]:
+        # A forked process must not share file handles with its parent.
         if self._pid != os.getpid():
-            self._fonts = [TTFont(path, fontNumber=0) for path in self.paths]
-            self._glyph_sets = [font.getGlyphSet() for font in self._fonts]
-            self._cmaps = [font.getBestCmap() or {} for font in self._fonts]
-            self._metrics = [_read_metrics(font) for font in self._fonts]
+            self._faces = [_Face.open(path) for path in self.paths]
             self._pid = os.getpid()
-        return self._fonts
+        return self._faces
 
     def codepoints(self) -> set[int]:
-        """Code points listed in any cmap. Some of their glyphs may be empty."""
-        self._load()
-        return set().union(*self._cmaps)
+        """Code points in any cmap. Some of their glyphs may be empty."""
+        return set().union(*(face.cmap for face in self._open_faces()))
 
     def glyph(self, codepoint: int) -> Glyph | None:
-        """The glyph for a code point, or None if it is missing or empty."""
-        fonts = self._load()
-        for index, font in enumerate(fonts):
-            name = self._cmaps[index].get(codepoint)
-            glyph_set = self._glyph_sets[index]
-            if name is None or name not in glyph_set:
+        """None if the glyph is missing or empty."""
+        for face in self._open_faces():
+            name = face.cmap.get(codepoint)
+            if name is None or name not in face.glyph_set:
                 continue
-            # BoundsPen follows components, so a composite of empty glyphs counts
-            # as empty.
-            pen = BoundsPen(glyph_set)
-            glyph_set[name].draw(pen)
+            # BoundsPen follows components, so empty composites count as empty.
+            pen = BoundsPen(face.glyph_set)
+            face.glyph_set[name].draw(pen)
             if pen.bounds is None:
                 continue
             x_min, y_min, x_max, y_max = pen.bounds
             if x_max <= x_min or y_max <= y_min:
                 continue
             return Glyph(
-                glyph_set=glyph_set,
+                glyph_set=face.glyph_set,
                 name=name,
-                advance=font["hmtx"][name][0],
+                advance=face.hmtx[name][0],
                 bounds=pen.bounds,
-                metrics=self._metrics[index],
+                metrics=face.metrics,
             )
         return None
 
 
 def _read_metrics(font: TTFont) -> Metrics:
-    # fontTools fills in table attributes at run time, so they cannot be typed.
+    # fontTools creates table attributes at run time, hence `Any`.
     head: Any = font["head"]
-    # The OS/2 typographic values describe the em box. `hhea` is far off in some
-    # fonts, so it is only used when there is no OS/2 table.
+    # OS/2 typographic values describe the em box; `hhea` is far off in some
+    # fonts, so it is only the fallback.
     if "OS/2" in font:
         os2: Any = font["OS/2"]
         return Metrics(head.unitsPerEm, os2.sTypoAscender, os2.sTypoDescender)

@@ -1,4 +1,4 @@
-"""Tiny fonts built on the fly, so no font file has to live in the repository."""
+"""Tiny fonts built on the fly, so the repository needs no font file."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -16,7 +16,6 @@ MakeFont = Callable[..., Path]
 
 
 def box_glyph(box: Box | None):
-    """A rectangle (x_min, y_min, x_max, y_max), or an empty glyph."""
     pen = TTGlyphPen(None)
     if box is not None:
         x_min, y_min, x_max, y_max = box
@@ -30,7 +29,7 @@ def box_glyph(box: Box | None):
 
 @pytest.fixture
 def make_font(tmp_path: Path) -> MakeFont:
-    """Build a TTF mapping each code point to a rectangle (or None for empty)."""
+    """Build a TTF mapping code points to rectangles (None for an empty glyph)."""
 
     def make(glyphs: dict[int, Box | None], name: str = "test") -> Path:
         names = {codepoint: f"uni{codepoint:04X}" for codepoint in glyphs}
