@@ -1,0 +1,82 @@
+from pathlib import Path
+
+import pytest
+
+from hanzigen.cli import COMMANDS, main, parse_args
+
+
+@pytest.fixture
+def config_path(tmp_path: Path) -> Path:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "name: my-font\nfont:\n  target: fonts/my-font\nldm:\n  batch_size: 8\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def run_and_exit(argv: list[str]) -> int | str | None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+    return exit_info.value.code
+
+
+def test_priority_flag_over_yaml_over_default(config_path: Path) -> None:
+    command, config = parse_args(
+        ["train-ldm", "--config", str(config_path), "--ldm.batch-size", "4"]
+    )
+
+    assert command == "train-ldm"
+    assert config.ldm.batch_size == 4  # flag
+    assert config.name == "my-font"  # YAML
+    assert config.ldm.epochs == 250  # default
+
+
+def test_yaml_kept_without_flags(config_path: Path) -> None:
+    _, config = parse_args(["train-ldm", "--config", str(config_path)])
+
+    assert config.ldm.batch_size == 8
+
+
+def test_flags_alone_are_enough() -> None:
+    _, config = parse_args(["analyze", "--name", "a", "--font.target", "fonts/a"])
+
+    assert config.font.target == Path("fonts/a")
+
+
+def test_help_lists_every_command(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run_and_exit(["--help"]) == 0
+
+    output = capsys.readouterr().out
+    assert all(command in output for command in COMMANDS)
+
+
+def test_command_help_lists_flags(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run_and_exit(["train-ldm", "--help"]) == 0
+    assert "--ldm.batch-size" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["nope"], "invalid choice"),
+        (["analyze"], "--font.target"),
+        (["analyze", "--config", "nope.yaml"], "cannot load nope.yaml"),
+    ],
+)
+def test_bad_command_line(
+    argv: list[str], message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_and_exit(argv) == 2
+
+    output = capsys.readouterr()
+    assert message in output.err + output.out
+
+
+def test_invalid_flag_value_is_rejected(
+    config_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["train-ldm", "--config", str(config_path), "--ldm.batch-size", "-5"]
+
+    assert run_and_exit(argv) == 2
+    assert "greater than 0" in capsys.readouterr().err

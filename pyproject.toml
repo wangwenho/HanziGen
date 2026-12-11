@@ -1,36 +1,78 @@
 [project]
 name = "hanzigen"
-version = "1.3.0"
-description = "HanziGen"
+version = "2.0.0.dev0"
+description = "Fill in the missing Chinese characters of a font"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.13"
+# torch and torchvision are listed in the dependency groups below.
 dependencies = [
-    # torch
-    "torch==2.7.1",
-    "torchvision==0.22.1",
-    "torchaudio==2.7.1",
-    # evaluation
-    "scikit-image==0.25.2",
-    "lpips==0.1.4",
-    "clean-fid==0.1.25",
-    # logging
-    "rich==14.0.0",
-    "tqdm==4.67.1",
-    "tensorboard==2.20.0",
-    # others
-    "einops==0.8.1",
-    "scipy==1.16.2",
-    "matplotlib==3.10.1",
-    "fonttools==4.57.0",
-    "potracer==0.0.4"
+    "diffusers~=0.43.0",
+    "lightning~=2.6.6",
+    "safetensors>=0.8.0",
+    "torchmetrics[image]>=1.9.0",
+    "mlflow>=3.18.1",
+    "fonttools>=4.69.1",
+    "freetype-py>=2.5.1",
+    "vtracer>=1.0.0",
+    "pyyaml>=6.0.4",
+    "tyro>=1.0.17",
+    "pydantic>=2.14.4",
 ]
 
+[project.scripts]
+hanzigen = "hanzigen.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]
+# PyTorch builds, pick one. cu130 is installed by default.
+#   default (cu130):  uv sync
+#   GTX 900 / 10:     uv sync --no-group cu130 --group cu126
+#   no GPU:           uv sync --no-group cu130 --group cpu
+# With cu126 or cpu, use `uv run --no-sync`, or uv switches back to cu130.
+# https://docs.astral.sh/uv/guides/integration/pytorch/
+cpu = ["torch~=2.13.0", "torchvision~=0.28.0"]
+cu126 = ["torch~=2.13.0", "torchvision~=0.28.0"]
+cu130 = ["torch~=2.13.0", "torchvision~=0.28.0"]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+default-groups = ["dev", "cu130"]
+conflicts = [[{ group = "cpu" }, { group = "cu126" }, { group = "cu130" }]]
+
 [tool.uv.sources]
-torch = { index = "pytorch-cu118" }
-torchvision = { index = "pytorch-cu118" }
-torchaudio = { index = "pytorch-cu118" }
+torch = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cu126", group = "cu126" },
+    { index = "pytorch-cu130", group = "cu130" },
+]
+torchvision = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cu126", group = "cu126" },
+    { index = "pytorch-cu130", group = "cu130" },
+]
 
 [[tool.uv.index]]
-name = "pytorch-cu118"
-url = "https://download.pytorch.org/whl/cu118"
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
