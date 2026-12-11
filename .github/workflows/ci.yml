@@ -9,16 +9,24 @@ on:
 permissions:
   contents: read
 
+# A new push cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_NO_SYNC: "1" # keep the CPU build of PyTorch installed below
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
       - run: uv sync --locked --no-group cu130 --group cpu
-      - run: uv run --no-sync ruff format --check
-      - run: uv run --no-sync ruff check
-      - run: uv run --no-sync ty check
-      - run: uv run --no-sync pytest
+      - run: uv run ruff format --check
+      - run: uv run ruff check --output-format=github
+      - run: uv run ty check
+      - run: uv run pytest
