@@ -1,0 +1,71 @@
+# Every setting, with its default value. One file per font, used by all steps.
+#
+#   cp configs/template.yaml configs/my-font.yaml
+#   uv run hanzigen fetch    (once, downloads the reference font)
+#   uv run hanzigen analyze --config configs/my-font.yaml
+#
+# Only `name` and `font.target` must be changed. A line you delete falls back to
+# its default.
+
+# Required. Results are saved to outputs/<name>/.
+name: my-font
+
+font:
+  # Required. Your font file, or a folder that holds it.
+  target: data/fonts/my-font
+  # Font that shows the model each character's structure: a font file or folder.
+  # To download Jigmo to this location, run: uv run hanzigen fetch
+  reference: data/fonts/jigmo
+  # Height of your font, in font units, to place in the middle of the image.
+  # null uses the middle of the typographic ascender and descender. Set it only
+  # if glyphs come out too high or too low.
+  vertical_center: null
+
+# Glyph images used for training.
+data:
+  # Width and height in pixels.
+  img_size: 512
+  # Margin around the em box, as a fraction of its size. `analyze` tells you if
+  # it is too small for your font.
+  padding: 0.10
+  # Share of characters used for training and for validation. Must add up to 1.
+  split_ratios: [0.8, 0.2]
+  split_seed: 2025
+
+# Stage 1: learns to compress and restore glyph images.
+vqvae:
+  # "default", or the path of a custom model JSON file.
+  architecture: default
+  # Lower it if you run out of GPU memory.
+  batch_size: 8
+  epochs: 100
+  # Learning rate.
+  lr: 1.0e-3
+
+# Stage 2: learns to draw characters in the style of your font.
+ldm:
+  architecture: default
+  batch_size: 16
+  epochs: 250
+  lr: 5.0e-4
+
+# Drawing the missing characters.
+inference:
+  # Which characters your font should have; the missing ones are drawn. You can
+  # decide after running `analyze`, which shows what is missing from each. This
+  # does not affect training.
+  #   unicode/core2020      common characters across all regions
+  #   unicode/unihan        every Chinese character in Unicode
+  #   unicode/unihan/basic  one Unicode block: basic, ext_a ... ext_j, compat,
+  #                         compat_supp
+  #   tw  cn  hk  jp  kr    everything used in one region
+  #   tw/jf7000/base        justfont's 6,373 characters for Taiwan
+  #   jp/jis  jp/jis/l1     a single standard, or one of its levels
+  #   [jp/jis/l1, jp/joyo]  several together
+  #   path/to/chars.txt     your own list, one character per line
+  charset: unicode/core2020
+  # Glyphs drawn at once. Only affects speed and memory.
+  batch_size: 16
+  # More steps are slower and may look better.
+  sample_steps: 50
+  seed: 2025

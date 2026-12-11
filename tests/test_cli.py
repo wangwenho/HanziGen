@@ -27,6 +27,7 @@ def test_priority_flag_over_yaml_over_default(config_path: Path) -> None:
     )
 
     assert command == "train-ldm"
+    assert config is not None
     assert config.ldm.batch_size == 4  # flag
     assert config.name == "my-font"  # YAML
     assert config.ldm.epochs == 250  # default
@@ -35,13 +36,19 @@ def test_priority_flag_over_yaml_over_default(config_path: Path) -> None:
 def test_yaml_kept_without_flags(config_path: Path) -> None:
     _, config = parse_args(["train-ldm", "--config", str(config_path)])
 
+    assert config is not None
     assert config.ldm.batch_size == 8
 
 
 def test_flags_alone_are_enough() -> None:
     _, config = parse_args(["analyze", "--name", "a", "--font.target", "fonts/a"])
 
+    assert config is not None
     assert config.font.target == Path("fonts/a")
+
+
+def test_fetch_needs_no_config() -> None:
+    assert parse_args(["fetch"]) == ("fetch", None)
 
 
 def test_help_lists_every_command(capsys: pytest.CaptureFixture[str]) -> None:
@@ -62,6 +69,7 @@ def test_command_help_lists_flags(capsys: pytest.CaptureFixture[str]) -> None:
         (["nope"], "invalid choice"),
         (["analyze"], "--font.target"),
         (["analyze", "--config", "nope.yaml"], "cannot load nope.yaml"),
+        (["fetch", "--nope"], "unrecognized arguments"),
     ],
 )
 def test_bad_command_line(

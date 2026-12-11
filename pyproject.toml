@@ -18,6 +18,8 @@ dependencies = [
     "pyyaml>=6.0.4",
     "tyro>=1.0.17",
     "pydantic>=2.14.4",
+    "numpy>=2.5",
+    "rich>=15.0.0",
 ]
 
 [project.scripts]

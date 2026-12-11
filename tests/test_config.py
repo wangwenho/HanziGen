@@ -1,9 +1,10 @@
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
-from hanzigen.config import load_config
+from hanzigen.config import Config, FontConfig, load_config
 
 MINIMAL = """
 name: my-font
@@ -18,11 +19,35 @@ def write(tmp_path: Path, text: str) -> Path:
     return path
 
 
+TEMPLATE = Path(__file__).parent.parent / "configs" / "template.yaml"
+
+
+def test_template_shows_the_defaults() -> None:
+    expected = Config(
+        name="my-font", font=FontConfig(target=Path("data/fonts/my-font"))
+    )
+
+    assert load_config(TEMPLATE) == expected
+
+
+def test_template_lists_every_setting() -> None:
+    written = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+
+    def keys(mapping: dict) -> set[str]:
+        return {
+            f"{key}.{inner}" if inner else key
+            for key, value in mapping.items()
+            for inner in (keys(value) if isinstance(value, dict) else {""})
+        }
+
+    assert keys(written) == keys(load_config(TEMPLATE).model_dump())
+
+
 def test_minimal_yaml_uses_defaults(tmp_path: Path) -> None:
     config = load_config(write(tmp_path, MINIMAL))
 
     assert config.font.target == Path("data/fonts/my-font")
-    assert config.charset == "core2020"
+    assert config.inference.charset == ["unicode/core2020"]
     assert config.data.img_size == 512
     assert config.ldm.batch_size == 16
     assert config.inference.batch_size == 16
@@ -47,9 +72,26 @@ def test_charset_accepts_a_custom_file(tmp_path: Path) -> None:
     charset = tmp_path / "chars.txt"
     charset.write_text("a\n", encoding="utf-8")
 
-    config = load_config(write(tmp_path, MINIMAL + f"charset: {charset}\n"))
+    config = load_config(
+        write(tmp_path, MINIMAL + f"inference:\n  charset: {charset}\n")
+    )
 
-    assert config.charset == charset
+    assert config.inference.charset == [charset]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("jp", ["jp"]),
+        ("[jp/jis/l1, jp/joyo]", ["jp/jis/l1", "jp/joyo"]),
+    ],
+)
+def test_charset_takes_one_name_or_a_list(
+    tmp_path: Path, text: str, expected: list[str]
+) -> None:
+    yaml_text = MINIMAL + f"inference:\n  charset: {text}\n"
+
+    assert load_config(write(tmp_path, yaml_text)).inference.charset == expected
 
 
 @pytest.mark.parametrize(
@@ -62,7 +104,9 @@ def test_charset_accepts_a_custom_file(tmp_path: Path) -> None:
         (MINIMAL + "ldm:\n  batch_size: -5\n", "ldm.batch_size"),
         (MINIMAL + "ldm:\n  lr: 0\n", "ldm.lr"),
         (MINIMAL + "data:\n  split_ratios: [0.9, 0.9]\n", "data.split_ratios"),
-        (MINIMAL + "charset: nope\n", "charset"),
+        (MINIMAL + "inference:\n  charset: nope\n", "inference.charset"),
+        (MINIMAL + "inference:\n  charset: [jp, nope]\n", "inference.charset"),
+        (MINIMAL + "inference:\n  charset: []\n", "inference.charset"),
     ],
 )
 def test_invalid_value_names_the_field(tmp_path: Path, text: str, field: str) -> None:

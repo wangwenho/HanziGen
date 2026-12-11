@@ -5,7 +5,7 @@ tyro turns every field (and its docstring) into a command-line flag.
 """
 
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 
 import yaml
 from pydantic import (
@@ -20,7 +20,69 @@ from pydantic import (
     field_validator,
 )
 
-Charset = Literal["core2020", "tw", "cn", "hk", "jp", "kr", "unicode"]
+# A region, a standard or a single level. See charsets/registry.py.
+Charset = Literal[
+    "unicode",
+    "unicode/core2020",
+    "unicode/core2020/all",
+    "unicode/unihan",
+    "unicode/unihan/basic",
+    "unicode/unihan/ext_a",
+    "unicode/unihan/ext_b",
+    "unicode/unihan/ext_c",
+    "unicode/unihan/ext_d",
+    "unicode/unihan/ext_e",
+    "unicode/unihan/ext_f",
+    "unicode/unihan/ext_g",
+    "unicode/unihan/ext_h",
+    "unicode/unihan/ext_i",
+    "unicode/unihan/ext_j",
+    "unicode/unihan/compat",
+    "unicode/unihan/compat_supp",
+    "tw",
+    "tw/big5",
+    "tw/big5/l1",
+    "tw/big5/l2",
+    "tw/moe",
+    "tw/moe/l1",
+    "tw/moe/l2",
+    "tw/moe/l3",
+    "tw/jf7000",
+    "tw/jf7000/base",
+    "tw/jf7000/ext_taiwan",
+    "tw/jf7000/ext_naming",
+    "tw/jf7000/ext_cantonese",
+    "tw/jf7000/ext_japan",
+    "cn",
+    "cn/gb2312",
+    "cn/gb2312/l1",
+    "cn/gb2312/l2",
+    "cn/tgh",
+    "cn/tgh/l1",
+    "cn/tgh/l2",
+    "cn/tgh/l3",
+    "hk",
+    "hk/big5",
+    "hk/big5/l1",
+    "hk/big5/l2",
+    "hk/hkscs",
+    "hk/hkscs/all",
+    "jp",
+    "jp/jis",
+    "jp/jis/l1",
+    "jp/jis/l2",
+    "jp/jis/l3",
+    "jp/jis/l4",
+    "jp/joyo",
+    "jp/joyo/all",
+    "jp/jinmeiyo",
+    "jp/jinmeiyo/all",
+    "kr",
+    "kr/ksx1001",
+    "kr/ksx1001/all",
+    "kr/edu",
+    "kr/edu/all",
+]
 
 
 class Section(BaseModel):
@@ -33,8 +95,12 @@ class Section(BaseModel):
 class FontConfig(Section):
     target: Path
     """Target font: a directory or a single font file."""
-    reference: str = "auto"
-    """Reference font path, or "auto" to download Jigmo."""
+    reference: Path = Path("data/fonts/jigmo")
+    """Reference font: a directory or a single font file. `hanzigen fetch`
+    downloads Jigmo to the default location."""
+    vertical_center: float | None = None
+    """Height of the target font, in font units, to place in the middle of the
+    image. Defaults to the middle of the typographic ascender and descender."""
 
 
 class DataConfig(Section):
@@ -79,11 +145,31 @@ class LDMConfig(TrainConfig):
 class InferenceConfig(Section):
     """Settings for sampling, used by `evaluate` and `generate`."""
 
+    charset: Annotated[list[Charset | FilePath], Field(min_length=1)] = [
+        "unicode/core2020"
+    ]
+    """Characters the font should have; `generate` draws the missing ones. One or
+    more presets, or text files with one character per line."""
     batch_size: PositiveInt = 16
     """Number of glyphs generated at once. Lower it if you run out of memory."""
     sample_steps: PositiveInt = 50
     """Number of DDIM sampling steps."""
     seed: int = 2025
+
+    @field_validator("charset", mode="wrap")
+    @classmethod
+    def parse_charset(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        # Allow `charset: jp` as a shorthand for a list with one item.
+        if isinstance(value, str | Path):
+            value = [value]
+        # The default error for a union is hard to read, so replace it.
+        try:
+            return handler(value)
+        except ValueError:
+            presets = ", ".join(get_args(Charset))
+            raise ValueError(
+                f"each item must be an existing file or one of: {presets}"
+            ) from None
 
 
 class Config(Section):
@@ -92,22 +178,10 @@ class Config(Section):
     name: str = Field(pattern=r"^[^/\\]+$")
     """Name of the output directory."""
     font: FontConfig
-    charset: Charset | FilePath = "core2020"
-    """Target charset: a preset name, or a text file with one character per line."""
     data: DataConfig = Field(default_factory=DataConfig)
     vqvae: VQVAEConfig = Field(default_factory=VQVAEConfig)
     ldm: LDMConfig = Field(default_factory=LDMConfig)
     inference: InferenceConfig = Field(default_factory=InferenceConfig)
-
-    @field_validator("charset", mode="wrap")
-    @classmethod
-    def explain_charset(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
-        # The default error for a union is hard to read, so replace it.
-        try:
-            return handler(value)
-        except ValueError:
-            presets = ", ".join(get_args(Charset))
-            raise ValueError(f"must be one of {presets}, or an existing file") from None
 
 
 def load_config(path: Path) -> Config:
