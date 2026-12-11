@@ -34,20 +34,30 @@ data:
 
 # Stage 1: learns to compress and restore glyph images.
 vqvae:
-  # "default", or the path of a custom model JSON file.
-  architecture: default
+  # Model architecture (a diffusers JSON file). Copy it to try your own.
+  architecture: configs/models/vqvae.json
   # Lower it if you run out of GPU memory.
   batch_size: 8
   epochs: 100
   # Learning rate.
   lr: 1.0e-3
+  # bf16-mixed saves GPU memory. Use 32-true if your GPU does not support it.
+  # 16-mixed can make the VQ-VAE diverge.
+  precision: bf16-mixed
+  # Processes that prepare images while the GPU trains.
+  num_workers: 4
+  # true continues an interrupted training.
+  resume: false
 
 # Stage 2: learns to draw characters in the style of your font.
 ldm:
-  architecture: default
+  architecture: configs/models/unet.json
   batch_size: 16
   epochs: 250
   lr: 5.0e-4
+  precision: bf16-mixed
+  num_workers: 4
+  resume: false
 
 # Drawing the missing characters.
 inference:

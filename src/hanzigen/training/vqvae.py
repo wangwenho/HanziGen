@@ -1,0 +1,61 @@
+"""Stage 1: learn to compress and restore glyph images."""
+
+from pathlib import Path
+
+import lightning as L
+import torch
+from diffusers.models.autoencoders.vq_model import VQModel
+from lightning.pytorch.utilities.types import OptimizerLRScheduler
+from torch.nn.functional import mse_loss
+
+from hanzigen.data.dataset import GlyphBatch
+from hanzigen.training.optim import adam_with_cosine_decay
+
+
+class VQVAEModule(L.LightningModule):
+    def __init__(self, model: VQModel, lr: float, epochs: int) -> None:
+        super().__init__()
+        self.model = model
+        self.lr = lr
+        self.epochs = epochs
+
+    def training_step(self, batch: GlyphBatch, batch_idx: int) -> torch.Tensor:
+        return self._step(batch, "train")
+
+    def validation_step(self, batch: GlyphBatch, batch_idx: int) -> None:
+        self._step(batch, "val")
+
+    def _step(self, batch: GlyphBatch, stage: str) -> torch.Tensor:
+        # Both fonts are encoded at inference time, so both are learned.
+        images = torch.cat([batch["target"], batch["reference"]])
+        output = self.model(images)
+        reconstruction = mse_loss(output.sample, images)
+        loss = reconstruction + output.commit_loss
+        self.log_dict(
+            {
+                f"{stage}/loss": loss,
+                f"{stage}/reconstruction": reconstruction,
+                f"{stage}/quantization": output.commit_loss,
+            },
+            batch_size=len(images),
+            prog_bar=True,
+        )
+        return loss
+
+    def configure_optimizers(self) -> OptimizerLRScheduler:
+        return adam_with_cosine_decay(self.model.parameters(), self.lr, self.epochs)
+
+    @torch.no_grad()
+    def preview(self, batch: GlyphBatch) -> list[torch.Tensor]:
+        """Columns: target, restored, reference, restored."""
+        target = batch["target"].to(self.device)
+        reference = batch["reference"].to(self.device)
+        return [
+            target,
+            self.model(target).sample,
+            reference,
+            self.model(reference).sample,
+        ]
+
+    def export(self, directory: Path) -> None:
+        self.model.save_pretrained(directory)

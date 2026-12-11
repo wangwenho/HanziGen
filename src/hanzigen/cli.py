@@ -31,8 +31,10 @@ COMMANDS = {
         "Download the Jigmo reference font", commands.fetch, needs_config=False
     ),
     "analyze": Command("Find the characters the font is missing", commands.analyze),
-    "train-vqvae": Command("Train the VQ-VAE (stage 1)"),
-    "train-ldm": Command("Train the latent diffusion model (stage 2)"),
+    "train-vqvae": Command("Train the VQ-VAE (stage 1)", commands.train_vqvae),
+    "train-ldm": Command(
+        "Train the latent diffusion model (stage 2)", commands.train_ldm
+    ),
     "evaluate": Command("Generate validation glyphs and compute metrics"),
     "generate": Command("Generate the missing glyphs"),
     "vectorize": Command("Convert PNG glyphs to SVG"),

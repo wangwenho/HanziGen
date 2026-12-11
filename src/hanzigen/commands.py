@@ -12,6 +12,18 @@ def fetch() -> None:
     print(f"Jigmo is ready in {ensure_jigmo()}")
 
 
+def train_vqvae(config: Config) -> None:
+    from hanzigen.training import run
+
+    run.train_vqvae(config)
+
+
+def train_ldm(config: Config) -> None:
+    from hanzigen.training import run
+
+    run.train_ldm(config)
+
+
 def analyze(config: Config) -> None:
     from hanzigen.fonts.coverage import analyze_coverage
     from hanzigen.fonts.jigmo import check_reference

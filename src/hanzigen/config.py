@@ -5,7 +5,7 @@ a command-line flag.
 """
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import (
@@ -13,6 +13,7 @@ from pydantic import (
     ConfigDict,
     Field,
     NonNegativeFloat,
+    NonNegativeInt,
     PositiveFloat,
     PositiveInt,
     field_validator,
@@ -54,20 +55,28 @@ class DataConfig(Section):
 
 
 class TrainConfig(Section):
-    architecture: str = "default"
-    """"default" or the path to a custom JSON file."""
+    architecture: Path
+    """Model architecture: a diffusers JSON file."""
     batch_size: PositiveInt
     epochs: PositiveInt
     lr: PositiveFloat
+    precision: Literal["16-mixed", "bf16-mixed", "32-true"] = "bf16-mixed"
+    """Mixed precision saves GPU memory. 16-mixed can make the VQ-VAE diverge."""
+    num_workers: NonNegativeInt = 4
+    """Processes that render glyphs."""
+    resume: bool = False
+    """Continue from the last checkpoint."""
 
 
 class VQVAEConfig(TrainConfig):
+    architecture: Path = Path("configs/models/vqvae.json")
     batch_size: PositiveInt = 8
     epochs: PositiveInt = 100
     lr: PositiveFloat = 1e-3
 
 
 class LDMConfig(TrainConfig):
+    architecture: Path = Path("configs/models/unet.json")
     batch_size: PositiveInt = 16
     epochs: PositiveInt = 250
     lr: PositiveFloat = 5e-4

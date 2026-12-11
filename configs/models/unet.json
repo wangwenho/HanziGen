@@ -1,0 +1,7 @@
+{
+  "down_block_types": ["DownBlock2D", "DownBlock2D", "DownBlock2D", "DownBlock2D"],
+  "up_block_types": ["UpBlock2D", "UpBlock2D", "UpBlock2D", "UpBlock2D"],
+  "block_out_channels": [64, 128, 256, 512],
+  "layers_per_block": 2,
+  "add_attention": false
+}
