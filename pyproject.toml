@@ -14,8 +14,8 @@ dependencies = [
     "mlflow>=3.18.1",
     "fonttools>=4.69.1",
     "freetype-py>=2.5.1",
-    "vtracer>=0.6.15",
-    "pyyaml>=6.0.3",
+    "vtracer>=1.0.0",
+    "pyyaml>=6.0.4",
     "tyro>=1.0.17",
     "pydantic>=2.14.4",
 ]

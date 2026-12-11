@@ -1182,11 +1182,11 @@ requires-dist = [
     { name = "lightning", specifier = "~=2.6.6" },
     { name = "mlflow", specifier = ">=3.18.1" },
     { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "safetensors", specifier = ">=0.8.0" },
     { name = "torchmetrics", extras = ["image"], specifier = ">=1.9.0" },
     { name = "tyro", specifier = ">=1.0.17" },
-    { name = "vtracer", specifier = ">=0.6.15" },
+    { name = "vtracer", specifier = ">=1.0.0" },
 ]
 
 [package.metadata.requires-dev]
