@@ -39,6 +39,7 @@ def train_vqvae(config: Config) -> None:
     _check_can_start(config, config.vqvae, stage, SHARED)
     data = _load_data(config, config.vqvae, paths)
 
+    L.seed_everything(config.vqvae.seed, workers=True)
     module = VQVAEModule(
         build_vqvae(config.vqvae.architecture),
         lr=config.vqvae.lr,
@@ -62,6 +63,7 @@ def train_ldm(config: Config) -> None:
     _check_can_start(config, config.ldm, stage, SHARED)
     data = _load_data(config, config.ldm, paths)
 
+    L.seed_everything(config.ldm.seed, workers=True)
     vqvae = load_vqvae(vqvae_stage.model)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print("Measuring the spread of the latent space ...")

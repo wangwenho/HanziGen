@@ -9,6 +9,7 @@ import yaml
 from conftest import MakeFont
 
 from hanzigen.cli import main
+from hanzigen.models.factory import load_vqvae
 from hanzigen.training import ldm
 from hanzigen.training.splits import load_or_create_splits
 from hanzigen.training.vqvae import VQVAEModule
@@ -143,3 +144,19 @@ def test_existing_split_is_kept(tmp_path: Path) -> None:
     assert load_or_create_splits(tmp_path, CHARACTERS, (0.5, 0.5), seed=2) == first
     with pytest.raises(ValueError, match="Delete the folder"):
         load_or_create_splits(tmp_path, CHARACTERS[:3], (0.8, 0.2), seed=1)
+
+
+def test_the_seed_fixes_the_trained_weights(config: Path) -> None:
+    def trained(name: str, seed: str) -> dict[str, torch.Tensor]:
+        flags = ("--name", name, "--vqvae.seed", seed)
+        assert run("train-vqvae", config, *flags) == 0
+        return load_vqvae(Path("outputs") / name / "vqvae" / "model").state_dict()
+
+    def distance(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> float:
+        return max((a[key] - b[key]).abs().max().item() for key in a)
+
+    first, same, other = trained("a", "1"), trained("b", "1"), trained("c", "2")
+
+    # Parallel floating point sums are not bit-for-bit repeatable, so allow a
+    # small difference between the two runs with the same seed.
+    assert distance(first, same) < distance(first, other) / 5

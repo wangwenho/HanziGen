@@ -44,7 +44,7 @@ class DataConfig(Section):
     Defaults to the middle of the typographic ascender and descender."""
     split_ratios: tuple[PositiveFloat, PositiveFloat] = (0.8, 0.2)
     """Train and validation ratios. They must add up to 1."""
-    split_seed: int = 2025
+    split_seed: int = 2027
 
     @field_validator("split_ratios")
     @classmethod
@@ -64,6 +64,8 @@ class TrainConfig(Section):
     """Mixed precision saves GPU memory. 16-mixed can make the VQ-VAE diverge."""
     num_workers: NonNegativeInt = 4
     """Processes that render glyphs."""
+    seed: int = 2027
+    """Fixes the initial weights, the order of the data and the noise."""
     resume: bool = False
     """Continue from the last checkpoint."""
 
@@ -92,7 +94,7 @@ class InferenceConfig(Section):
     """Glyphs generated at once. Lower it if you run out of memory."""
     sample_steps: PositiveInt = 50
     """Number of DDIM sampling steps."""
-    seed: int = 2025
+    seed: int = 2027
 
     @field_validator("charset", mode="before")
     @classmethod
