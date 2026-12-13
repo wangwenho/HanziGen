@@ -1,0 +1,11 @@
+# Stage A of the model-size experiments: only the architecture differs between runs.
+name: exp-vq-a
+font:
+  target: data/fonts/851-gkktt
+vqvae:
+  architecture: configs/experiments/stage_a/vq-a.json
+  batch_size: 8
+  epochs: 100
+  lr: 1.0e-3
+  precision: bf16-mixed
+  seed: 2027
