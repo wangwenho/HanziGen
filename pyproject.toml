@@ -4,11 +4,11 @@ version = "2.0.0.dev0"
 description = "Fill in the missing Chinese characters of a font"
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 # torch and torchvision are listed in the dependency groups below.
 dependencies = [
-    "diffusers~=0.43.0",
-    "lightning~=2.6.6",
+    "diffusers>=0.43.0",
+    "lightning>=2.6.6",
     "safetensors>=0.8.0",
     "torchmetrics[image]>=1.9.0",
     "mlflow>=3.18.1",
@@ -37,9 +37,9 @@ dev = [
 #   no GPU:           uv sync --no-group cu130 --group cpu
 # With cu126 or cpu, use `uv run --no-sync`, or uv switches back to cu130.
 # https://docs.astral.sh/uv/guides/integration/pytorch/
-cpu = ["torch~=2.13.0", "torchvision~=0.28.0"]
-cu126 = ["torch~=2.13.0", "torchvision~=0.28.0"]
-cu130 = ["torch~=2.13.0", "torchvision~=0.28.0"]
+cpu = ["torch~=2.14.1", "torchvision~=0.29.1"]
+cu126 = ["torch~=2.14.1", "torchvision~=0.29.1"]
+cu130 = ["torch~=2.14.1", "torchvision~=0.29.1"]
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
