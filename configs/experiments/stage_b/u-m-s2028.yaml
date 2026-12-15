@@ -1,0 +1,19 @@
+# Stage B repeat of u-m with another LDM seed (2028): only ldm.seed differs from u-m.yaml.
+# Same VQ-VAE (exp-vq-b) and the same split; run.sh copies them.
+name: exp-unet-m-s2028
+font:
+  target: data/fonts/851-gkktt
+vqvae:
+  architecture: configs/experiments/stage_a/vq-b.json
+  batch_size: 8
+  epochs: 100
+  lr: 1.0e-3
+  precision: bf16-mixed
+  seed: 2027
+ldm:
+  architecture: configs/experiments/stage_b/u-m.json
+  batch_size: 16
+  epochs: 200
+  lr: 5.0e-4
+  precision: bf16-mixed
+  seed: 2028
