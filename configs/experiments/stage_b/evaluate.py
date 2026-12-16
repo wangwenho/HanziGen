@@ -3,6 +3,11 @@
     uv run python configs/experiments/stage_b/evaluate.py
     uv run python configs/experiments/stage_b/evaluate.py exp-unet-s exp-unet-m
     uv run python configs/experiments/stage_b/evaluate.py --report-only
+    uv run python configs/experiments/stage_b/evaluate.py exp-d-g8-s2027 exp-d-g8-s2027@0.999
+
+A run name may end in `@<decay>` (for example `exp-d-g8-s2027@0.999`): the moving
+average of the U-Net weights saved as `ldm/model_ema<decay>` is evaluated instead of
+the raw best model, with the same VQ-VAE and the same glyphs.
 
 Run it from the repository root. For every run it loads the best model in
 `outputs/<run>/ldm/model` (best `val/lpips` on the 64 training-time validation
@@ -92,6 +97,19 @@ CSV_NAME = "eval_per_glyph.csv"
 # --- simplified topology and dirt metrics (scipy only) ---------------------------
 
 
+def split_spec(spec: str) -> tuple[str, str | None]:
+    """`run` or `run@decay` into the run name and the decay (None: raw weights)."""
+    run, _, decay = spec.partition("@")
+    return run, decay or None
+
+
+def model_folder(spec: str) -> Path:
+    """The saved model of a run name, or of its moving average."""
+    run, decay = split_spec(spec)
+    stage = RunPaths(run).stage("ldm")
+    return stage.ema_model(float(decay)) if decay else stage.model
+
+
 def clean(ink: np.ndarray, min_pixels: int = CLEAN_PIXELS) -> np.ndarray:
     """Remove ink specks and fill pinholes smaller than `min_pixels` pixels."""
     labels, count = ndimage.label(ink, structure=np.ones((3, 3)))
@@ -147,7 +165,9 @@ def check_lpips(device: str) -> None:
     ours = lpips_per_glyph(a, b).mean().item()
     theirs = perceptual_distance(a, b).item()
     if abs(ours - theirs) > 1e-5:
-        raise SystemExit(f"per-glyph LPIPS {ours} differs from perceptual_distance {theirs}")
+        raise SystemExit(
+            f"per-glyph LPIPS {ours} differs from perceptual_distance {theirs}"
+        )
 
 
 def glyph_scores(
@@ -196,7 +216,7 @@ def glyph_scores(
 
 def load_val_set(run: str) -> tuple[GlyphPairDataset, list[int]]:
     """The validation pairs of `run`, rendered exactly as in training."""
-    paths = RunPaths(run)
+    paths = RunPaths(split_spec(run)[0])
     config = load_config(paths.stage("ldm").record)
     codepoints = read_charset(paths.splits_dir / "val.txt")
     data = config.data
@@ -236,7 +256,8 @@ def evaluate_floor(
 ) -> list[dict]:
     """The target glyphs restored by the VQ-VAE alone."""
     dataset, codepoints = load_val_set(run)
-    vqvae = load_vqvae(RunPaths(run).stage("vqvae").model).to(device).eval()
+    vqvae = load_vqvae(RunPaths(split_spec(run)[0]).stage("vqvae").model)
+    vqvae = vqvae.to(device).eval()
     rows = []
     for batch in loader_for(dataset, batch_size, limit):
         target = batch["target"].to(device)
@@ -256,8 +277,8 @@ def evaluate_floor(
 def evaluate_run(
     run: str, seeds: Sequence[int], batch_size: int, device: str, limit: int | None
 ) -> list[dict]:
-    paths = RunPaths(run)
-    model_dir = paths.stage("ldm").model
+    paths = RunPaths(split_spec(run)[0])
+    model_dir = model_folder(run)
     dataset, codepoints = load_val_set(run)
     vqvae = load_vqvae(paths.stage("vqvae").model).to(device).eval()
     unet = UNet2DModel.from_pretrained(model_dir / "unet").to(device).eval()
@@ -289,7 +310,7 @@ def evaluate_run(
 
 
 def count_parameters(run: str) -> float:
-    unet = UNet2DModel.from_pretrained(RunPaths(run).stage("ldm").model / "unet")
+    unet = UNet2DModel.from_pretrained(model_folder(run) / "unet")
     return sum(p.numel() for p in unet.parameters()) / 1e6
 
 
@@ -356,9 +377,11 @@ def logged_validation(run: str) -> tuple[float, int] | None:
         experiment = client.get_experiment_by_name("hanzigen")
         found = client.search_runs(
             [experiment.experiment_id],
-            filter_string=f"tags.mlflow.runName = '{run}-ldm'",
+            filter_string=f"tags.mlflow.runName = '{split_spec(run)[0]}-ldm'",
         )
-        history = client.get_metric_history(found[0].info.run_id, "val/lpips")
+        decay = split_spec(run)[1]
+        metric = f"val/lpips_ema{decay}" if decay else "val/lpips"
+        history = client.get_metric_history(found[0].info.run_id, metric)
         best = min(history, key=lambda m: m.value)
         steps = client.get_metric_history(found[0].info.run_id, "epoch")
         epoch = min(steps, key=lambda m: abs(m.step - best.step)).value
@@ -545,8 +568,7 @@ def write_report(rows: list[dict], runs: list[str], codepoints: list[int]) -> No
         lines.append("")
         # Seed-averaged LPIPS per glyph, for a less noisy comparison.
         lines += [
-            "Mean over seeds of the per-glyph LPIPS, paired differences "
-            "(all glyphs):",
+            "Mean over seeds of the per-glyph LPIPS, paired differences (all glyphs):",
             "",
             "| pair | mean difference | 95% interval |",
             "|---|---|---|",
@@ -591,7 +613,9 @@ def main() -> None:
     parser.add_argument(
         "--seeds", type=int, default=3, help="DDIM noise seeds 0..N-1 (default 3)"
     )
-    parser.add_argument("--limit", type=int, help="only the first N glyphs (smoke test)")
+    parser.add_argument(
+        "--limit", type=int, help="only the first N glyphs (smoke test)"
+    )
     parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument(
@@ -601,7 +625,9 @@ def main() -> None:
     OUT = args.out
     os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 
-    codepoints = read_charset(RunPaths(args.runs[0]).splits_dir / "val.txt")
+    codepoints = read_charset(
+        RunPaths(split_spec(args.runs[0])[0]).splits_dir / "val.txt"
+    )
     if args.limit:
         codepoints = codepoints[: args.limit]
     csv_path = OUT / CSV_NAME
@@ -609,11 +635,14 @@ def main() -> None:
     if not args.report_only:
         # The runs must share the split and the VQ-VAE, or they are not comparable.
         for run in args.runs:
-            same = read_charset(RunPaths(run).splits_dir / "val.txt")
+            same = read_charset(RunPaths(split_spec(run)[0]).splits_dir / "val.txt")
             if same[: len(codepoints)] != codepoints:
                 raise SystemExit(f"{run} was validated on different glyphs")
         check_lpips(args.device)
-        prints = {run: fingerprint(RunPaths(run).stage("vqvae").model) for run in args.runs}
+        prints = {
+            run: fingerprint(RunPaths(split_spec(run)[0]).stage("vqvae").model)
+            for run in args.runs
+        }
         print("VQ-VAE fingerprints:", prints)
         if len(set(prints.values())) != 1:
             raise SystemExit("the runs use different VQ-VAEs")

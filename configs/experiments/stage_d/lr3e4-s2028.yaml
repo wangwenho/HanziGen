@@ -1,0 +1,21 @@
+# Stage D: one change from the U-L baseline of stage B (lr=3.0e-4), seed 2028.
+# Baseline: VQ-b, U-L with norm_num_groups 32, lr 5e-4, 200 epochs. run.sh copies the
+# VQ-VAE and the split of the stage A run it needs (vq_source in run.sh).
+name: exp-d-lr3e4-s2028
+font:
+  target: data/fonts/851-gkktt
+vqvae:
+  architecture: configs/experiments/stage_a/vq-b.json
+  batch_size: 8
+  epochs: 100
+  lr: 1.0e-3
+  precision: bf16-mixed
+  seed: 2027
+ldm:
+  architecture: configs/models/unet.json
+  batch_size: 16
+  epochs: 200
+  lr: 3.0e-4
+  ema_decays: [0.999, 0.9999]
+  precision: bf16-mixed
+  seed: 2028
