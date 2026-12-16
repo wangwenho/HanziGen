@@ -1,5 +1,6 @@
 """Assemble the data, model and trainer of each stage."""
 
+import functools
 import shutil
 
 import lightning as L
@@ -23,7 +24,7 @@ from hanzigen.models.factory import (
 from hanzigen.models.latent import measure_stats
 from hanzigen.paths import RunPaths, StagePaths
 from hanzigen.training.callbacks import ExportBest, SampleImages, StopOnDivergence
-from hanzigen.training.ldm import LDMModule
+from hanzigen.training.ldm import LDMModule, ema_name
 from hanzigen.training.record import SHARED, check_record, save_record
 from hanzigen.training.splits import load_or_create_splits
 from hanzigen.training.vqvae import VQVAEModule
@@ -81,6 +82,7 @@ def train_ldm(config: Config) -> None:
         eval_glyphs=data.preview(EVAL_GLYPHS),
         lr=config.ldm.lr,
         epochs=config.ldm.epochs,
+        ema_decays=config.ldm.ema_decays,
     )
     preview = data.preview(SAMPLE_GLYPHS)
     _fit(config, config.ldm, stage, module, data, "val/lpips", preview)
@@ -153,6 +155,16 @@ def _fit(
         tracking_uri=TRACKING_URI,
     )
     logger.log_hyperparams(config.model_dump(mode="json"))
+    exports = [ExportBest(metric, module.export, stage.model)]
+    if isinstance(module, LDMModule):
+        for decay, ema in zip(module.ema_decays, module.ema_unets, strict=True):
+            exports.append(
+                ExportBest(
+                    f"val/lpips_{ema_name(decay)}",
+                    functools.partial(module.export, unet=ema),
+                    stage.ema_model(decay),
+                )
+            )
     torch.set_float32_matmul_precision("high")
     trainer = L.Trainer(
         accelerator="auto",
@@ -166,7 +178,7 @@ def _fit(
         log_every_n_steps=10,
         callbacks=[
             StopOnDivergence(),
-            ExportBest(metric, module.export, stage.model),
+            *exports,
             SampleImages(lambda: module.preview(preview), stage.samples),
             # Keeps one file, `last.ckpt`, with everything needed to resume.
             ModelCheckpoint(

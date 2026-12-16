@@ -18,6 +18,10 @@ class StagePaths:
     def model(self) -> Path:
         return self.directory / "model"
 
+    def ema_model(self, decay: float) -> Path:
+        """The best moving average of the weights, saved next to `model`."""
+        return self.directory / f"model_ema{decay:g}"
+
     @property
     def checkpoint(self) -> Path:
         return self.directory / "last.ckpt"

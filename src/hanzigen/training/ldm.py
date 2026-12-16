@@ -1,9 +1,11 @@
 """Stage 2: learn to draw the target glyph, guided by the reference glyph."""
 
+import copy
 import json
+from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import lightning as L
 import torch
@@ -22,15 +24,28 @@ from hanzigen.training.optim import adam_with_cosine_decay
 # Drawing glyphs takes many U-Net passes, so quality is only measured now and then.
 EVAL_EVERY = 10
 SAMPLE_STEPS = 50
+# LPIPS on all 64 evaluation glyphs at once needs about 4 GB at 512 px, more than a
+# training step; a few glyphs at a time give the same mean with a small peak.
+LPIPS_CHUNK = 16
 
 
 def perceptual_distance(images: torch.Tensor, truth: torch.Tensor) -> torch.Tensor:
     """LPIPS between grayscale images in [-1, 1]; lower is better."""
-    return learned_perceptual_image_patch_similarity(
-        images.clamp(-1, 1).repeat(1, 3, 1, 1),
-        truth.repeat(1, 3, 1, 1),
-        net_type="alex",
-    )
+    total = images.new_zeros(())
+    for start in range(0, len(images), LPIPS_CHUNK):
+        part = slice(start, start + LPIPS_CHUNK)
+        distance = learned_perceptual_image_patch_similarity(
+            images[part].clamp(-1, 1).repeat(1, 3, 1, 1),
+            truth[part].repeat(1, 3, 1, 1),
+            net_type="alex",
+        )
+        total = total + distance * len(images[part])
+    return total / len(images)
+
+
+def ema_name(decay: float) -> str:
+    """Metric and folder suffix of an average, for example `ema0.999`."""
+    return f"ema{decay:g}"
 
 
 class LDMModule(L.LightningModule):
@@ -46,10 +61,19 @@ class LDMModule(L.LightningModule):
         eval_glyphs: GlyphBatch,
         lr: float,
         epochs: int,
+        ema_decays: Sequence[float] = (),
     ) -> None:
         super().__init__()
         self.vqvae = vqvae.requires_grad_(False).eval()
         self.unet = unet
+        # Exponential moving averages of the U-Net weights, one per decay. They do
+        # not change the training; they are drawn and scored next to the raw
+        # weights. As submodules they are saved in the checkpoint, so a resumed run
+        # keeps its averages.
+        self.ema_decays = tuple(ema_decays)
+        self.ema_unets = torch.nn.ModuleList(
+            copy.deepcopy(unet).requires_grad_(False).eval() for _ in self.ema_decays
+        )
         self.scheduler = scheduler
         self.eval_glyphs = eval_glyphs
         self.lr = lr
@@ -92,22 +116,42 @@ class LDMModule(L.LightningModule):
         self.log(f"{stage}/loss", loss, batch_size=len(target), prog_bar=True)
         return loss
 
+    @torch.no_grad()
+    def on_train_batch_end(
+        self, outputs: Any, batch: GlyphBatch, batch_idx: int
+    ) -> None:
+        if not self.ema_decays:
+            return
+        weights = [p.detach() for p in self.unet.parameters()]
+        for decay, ema in zip(self.ema_decays, self.ema_unets, strict=True):
+            # A short warm-up, so the first steps do not keep the random start.
+            step = self.global_step
+            rate = 1 - min(decay, (1 + step) / (10 + step))
+            torch._foreach_lerp_(list(ema.parameters()), weights, rate)
+
     def on_validation_epoch_end(self) -> None:
         epoch = self.current_epoch + 1
         if epoch % EVAL_EVERY and epoch != self.epochs:
             return
-        _, truth, generated = self.preview(self.eval_glyphs)
-        self.log("val/lpips", perceptual_distance(generated, truth))
+        scored = {"val/lpips": self.unet}
+        for decay, ema in zip(self.ema_decays, self.ema_unets, strict=True):
+            scored[f"val/lpips_{ema_name(decay)}"] = ema
+        for name, unet in scored.items():
+            _, truth, generated = self.preview(self.eval_glyphs, unet)
+            self.log(name, perceptual_distance(generated, truth))
 
     @torch.no_grad()
-    def preview(self, batch: GlyphBatch) -> list[torch.Tensor]:
-        """Columns: reference, target, generated."""
+    def preview(
+        self, batch: GlyphBatch, unet: UNet2DModel | None = None
+    ) -> list[torch.Tensor]:
+        """Columns: reference, target, generated (by `unet`, default the raw one)."""
+        unet = unet or self.unet
         reference = batch["reference"].to(self.device)
         batch_size = 8
         generated = [
             self.decode(
                 sample(
-                    self.unet,
+                    unet,
                     self.scheduler,
                     self.encode(reference[i : i + batch_size]),
                     batch["codepoint"][i : i + batch_size].tolist(),
@@ -121,8 +165,8 @@ class LDMModule(L.LightningModule):
     def configure_optimizers(self) -> OptimizerLRScheduler:
         return adam_with_cosine_decay(self.unet.parameters(), self.lr, self.epochs)
 
-    def export(self, directory: Path) -> None:
-        self.unet.save_pretrained(directory / "unet")
+    def export(self, directory: Path, unet: UNet2DModel | None = None) -> None:
+        (unet or self.unet).save_pretrained(directory / "unet")
         self.scheduler.save_pretrained(directory / "scheduler")
         stats = latent.LatentStats(self.latent_shift.item(), self.latent_scale.item())
         (directory / "latent.json").write_text(

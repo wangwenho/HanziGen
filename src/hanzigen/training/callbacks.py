@@ -35,6 +35,11 @@ class ExportBest(L.Callback):
         self.directory = directory
         self.best = float("inf")
 
+    @property
+    def state_key(self) -> str:
+        # Several of these can run at once, each for another metric.
+        return f"ExportBest[{self.metric}]"
+
     def on_validation_end(self, trainer: L.Trainer, pl_module: L.LightningModule):
         value = trainer.callback_metrics.get(self.metric)
         if value is not None and value.item() < self.best:

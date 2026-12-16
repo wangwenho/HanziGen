@@ -7,6 +7,7 @@ import pytest
 import torch
 import yaml
 from conftest import MakeFont
+from diffusers.models.unets.unet_2d import UNet2DModel
 
 from hanzigen.cli import main
 from hanzigen.models.factory import load_vqvae
@@ -160,3 +161,45 @@ def test_the_seed_fixes_the_trained_weights(config: Path) -> None:
     # Parallel floating point sums are not bit-for-bit repeatable, so allow a
     # small difference between the two runs with the same seed.
     assert distance(first, same) < distance(first, other) / 5
+
+
+def test_moving_averages_are_saved_next_to_the_best_model(config: Path) -> None:
+    assert run("train-vqvae", config) == 0
+    assert run("train-ldm", config, "--ldm.ema-decays", "0.5", "0.9") == 0
+
+    ldm_folder = Path("outputs/demo/ldm")
+    for name in ("model", "model_ema0.5", "model_ema0.9"):
+        assert (ldm_folder / name / "unet" / "config.json").is_file()
+        assert (ldm_folder / name / "latent.json").is_file()
+    raw = UNet2DModel.from_pretrained(ldm_folder / "model" / "unet")
+    averaged = UNet2DModel.from_pretrained(ldm_folder / "model_ema0.5" / "unet")
+    gap = max(
+        (a - b).abs().max().item()
+        for a, b in zip(raw.parameters(), averaged.parameters(), strict=True)
+    )
+    assert gap > 0  # an average of the training path is not the last weights
+
+
+def test_no_average_by_default(config: Path) -> None:
+    assert run("train-vqvae", config) == 0
+    assert run("train-ldm", config) == 0
+
+    assert [p.name for p in Path("outputs/demo/ldm").glob("model_ema*")] == []
+
+
+def test_lpips_in_chunks_is_the_mean_over_all_glyphs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def distance(a: torch.Tensor, b: torch.Tensor, net_type: str) -> torch.Tensor:
+        return (a - b).abs().mean()
+
+    monkeypatch.setattr(ldm, "learned_perceptual_image_patch_similarity", distance)
+    monkeypatch.setattr(ldm, "LPIPS_CHUNK", 16)
+    generator = torch.Generator().manual_seed(0)
+    images = torch.rand(40, 1, 8, 8, generator=generator) * 2 - 1
+    truth = torch.rand(40, 1, 8, 8, generator=generator) * 2 - 1
+
+    chunked = ldm.perceptual_distance(images, truth)
+
+    expected = (images.repeat(1, 3, 1, 1) - truth.repeat(1, 3, 1, 1)).abs().mean()
+    assert torch.allclose(chunked, expected, atol=1e-6)
