@@ -1,34 +1,54 @@
-"""Output locations. No other module builds output paths."""
+"""Output locations. No other module builds output paths.
+
+    outputs/<name>/
+    ├── splits/            train.txt, val.txt, split.yaml
+    ├── model/             everything needed to draw glyphs
+    │   ├── vqvae/         weights, latent.json, training.yaml
+    │   ├── unet/          weights, training.yaml
+    │   └── scheduler/
+    └── train/             only needed to continue a training
+        ├── vqvae/         last.ckpt, samples/, training.yaml
+        └── ldm/           last.ckpt, samples/, training.yaml
+
+`training.yaml` in `train/` is written when a stage starts; the copy next to the
+model is written when it finishes.
+"""
 
 from dataclasses import dataclass
 from pathlib import Path
+
+_MODEL_FOLDERS = {"vqvae": "vqvae", "ldm": "unet"}
+_RECORD = "training.yaml"
 
 
 @dataclass(frozen=True)
 class StagePaths:
     """Everything one training stage writes."""
 
-    directory: Path
+    model: Path
+    work: Path
 
     @property
-    def record(self) -> Path:
-        return self.directory / "config.yaml"
+    def started(self) -> Path:
+        """The settings of a training that has started."""
+        return self.work / _RECORD
 
     @property
-    def model(self) -> Path:
-        return self.directory / "model"
+    def finished(self) -> Path:
+        """The settings of a finished model. Its presence means it is complete."""
+        return self.model / _RECORD
 
     def ema_model(self, decay: float) -> Path:
         """The best moving average of the weights, saved next to `model`."""
-        return self.directory / f"model_ema{decay:g}"
+        return self.model.with_name(f"{self.model.name}_ema{decay:g}")
 
     @property
     def checkpoint(self) -> Path:
-        return self.directory / "last.ckpt"
+        return self.work / "last.ckpt"
 
     @property
     def samples(self) -> Path:
-        return self.directory / "samples"
+        return self.work / "samples"
 
 
 @dataclass(frozen=True)
@@ -45,4 +65,5 @@ class RunPaths:
         return self.root / self.name / "splits"
 
     def stage(self, stage: str) -> StagePaths:
-        return StagePaths(self.root / self.name / stage)
+        run = self.root / self.name
+        return StagePaths(run / "model" / _MODEL_FOLDERS[stage], run / "train" / stage)

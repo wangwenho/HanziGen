@@ -1,14 +1,15 @@
 """Assemble the data, model and trainer of each stage."""
 
 import functools
-import shutil
-from typing import cast
+from pathlib import Path
+from typing import Any, cast
 
 import lightning as L
 import torch
 from diffusers.models.unets.unet_2d import UNet2DModel
 from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import MLFlowLogger
+from torch.utils.data import DataLoader, default_collate
 
 from hanzigen.config import Config, TrainConfig
 from hanzigen.data.datamodule import GlyphDataModule
@@ -23,23 +24,36 @@ from hanzigen.models.factory import (
     build_vqvae,
     load_vqvae,
 )
-from hanzigen.models.latent import measure_stats
+from hanzigen.models.latent import LatentStats, measure_stats
 from hanzigen.paths import RunPaths, StagePaths
 from hanzigen.training.callbacks import ExportBest, SampleImages, StopOnDivergence
 from hanzigen.training.ldm import LDMModule, ema_name
-from hanzigen.training.record import SHARED, check_record, save_record
+from hanzigen.training.record import (
+    SHARED,
+    check_record,
+    fingerprint,
+    make_record,
+    save_record,
+    stage_fields,
+)
 from hanzigen.training.splits import load_or_create_splits
 from hanzigen.training.vqvae import VQVAEModule
 
-TRACKING_URI = "sqlite:///mlruns.db"
+MLFLOW_DIR = Path("outputs/_mlflow")
+TRACKING_URI = f"sqlite:///{MLFLOW_DIR}/mlflow.db"
 SAMPLE_GLYPHS = 8
-EVAL_GLYPHS = 64
+EVAL_BATCH = 16
+LATENT_FILE = "latent.json"
 
 
 def train_vqvae(config: Config) -> None:
     paths = RunPaths(config.name)
     stage = paths.stage("vqvae")
-    _check_can_start(config, config.vqvae, stage, SHARED)
+    check_reference(config.font.reference)
+    record = make_record(config, "vqvae")
+    if _already_trained(record, stage, "vqvae"):
+        return
+    _select_gpu(config)
     data = _load_data(config, config.vqvae, paths)
 
     L.seed_everything(config.vqvae.seed, workers=True)
@@ -49,66 +63,107 @@ def train_vqvae(config: Config) -> None:
         epochs=config.vqvae.epochs,
     )
     preview = data.preview(SAMPLE_GLYPHS)
-    _fit(config, config.vqvae, stage, module, data, "val/loss", preview)
+    _fit(config, config.vqvae, record, stage, module, data, "val/loss", preview)
+
+    # The spread of the latent space belongs to the VQ-VAE and its training
+    # glyphs, so it is measured here, on the best model, and stored with it.
+    print("Measuring the spread of the latent space ...")
+    vqvae = load_vqvae(stage.model).to(_device()).eval()
+    stats = measure_stats(vqvae, (batch["target"] for batch in data.train_dataloader()))
+    stats.save(stage.model / LATENT_FILE)
+    print(f"Latent shift {stats.shift:.4f}, scale {stats.scale:.4f}")
+    _finish(record, stage)
 
 
 def train_ldm(config: Config) -> None:
     paths = RunPaths(config.name)
     vqvae_stage = paths.stage("vqvae")
-    if not vqvae_stage.model.is_dir():
+    if not vqvae_stage.finished.is_file():
         raise FileNotFoundError(
             f"no trained VQ-VAE in {vqvae_stage.model}. Run train-vqvae first."
         )
+    check_reference(config.font.reference)
     check_record(
-        config, vqvae_stage.record, "the VQ-VAE", (*SHARED, "vqvae.architecture")
+        make_record(config, "vqvae"),
+        vqvae_stage.finished,
+        "the VQ-VAE",
+        (*SHARED, "architecture", "font_files"),
+        "Change them back, or use another name.",
     )
+    weights = vqvae_stage.model / "diffusion_pytorch_model.safetensors"
+    latent_file = vqvae_stage.model / LATENT_FILE
     stage = paths.stage("ldm")
-    _check_can_start(config, config.ldm, stage, SHARED)
+    record = make_record(config, "ldm", vqvae_sha256=fingerprint(weights, latent_file))
+    if _already_trained(record, stage, "ldm"):
+        return
+    _select_gpu(config)
     data = _load_data(config, config.ldm, paths)
 
     L.seed_everything(config.ldm.seed, workers=True)
     vqvae = load_vqvae(vqvae_stage.model)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    print("Measuring the spread of the latent space ...")
-    stats = measure_stats(
-        vqvae.to(device).eval(),
-        (batch["target"] for batch in data.train_dataloader()),
-    )
-    print(f"Latent shift {stats.shift:.4f}, scale {stats.scale:.4f}")
-
     module = LDMModule(
         vqvae,
         build_unet(config.ldm.architecture, vqvae.config["latent_channels"]),
         build_scheduler(),
-        stats,
-        eval_glyphs=data.preview(EVAL_GLYPHS),
+        LatentStats.load(latent_file),
+        # Every validation glyph, rendered again at each evaluation.
+        eval_batches=DataLoader(
+            data.val, batch_size=EVAL_BATCH, collate_fn=default_collate
+        ),
         lr=config.ldm.lr,
         epochs=config.ldm.epochs,
         ema_decays=config.ldm.ema_decays,
     )
+    if config.hardware.compile:
+        module.unet.compile()  # in place, so the names of the weights stay
     preview = data.preview(SAMPLE_GLYPHS)
-    _fit(config, config.ldm, stage, module, data, "val/lpips", preview)
+    _fit(config, config.ldm, record, stage, module, data, "val/lpips", preview)
+    _finish(record, stage)
 
 
-def _check_can_start(
-    config: Config, train: TrainConfig, stage: StagePaths, fields: tuple[str, ...]
-) -> None:
-    """Never overwrite a trained model by accident."""
-    name = stage.directory.name
-    if train.resume:
-        if not stage.checkpoint.is_file():
-            raise FileNotFoundError(f"nothing to resume: {stage.checkpoint} is missing")
-        # The learning rate schedule in the checkpoint spans the original epochs.
-        check_record(config, stage.record, name, (*fields, f"{name}.epochs"))
-    elif stage.checkpoint.is_file():
-        raise FileExistsError(
-            f"{stage.directory} already holds a trained model. Set "
-            f"{name}.resume to true to continue it, or delete the folder."
+def _already_trained(record: dict[str, Any], stage: StagePaths, name: str) -> bool:
+    """True if there is nothing left to do. Raises if the folder holds a training
+    with other settings, so nothing is ever overwritten."""
+    for path in (stage.finished, stage.checkpoint):
+        if not path.is_file():
+            continue
+        check_record(
+            record,
+            path if path == stage.finished else stage.started,
+            name,
+            stage_fields(record, name),
+            f"Change them back, use another name, or delete {stage.model} and "
+            f"{stage.work} to train again.",
         )
+        if path == stage.finished:
+            print(f"{stage.model} is already trained with these settings.")
+            return True
+        print(f"Continuing the training in {stage.work}")
+    return False
+
+
+def _finish(record: dict[str, Any], stage: StagePaths) -> None:
+    save_record(record, stage.finished)
+    print(f"Best model saved to {stage.model}")
+
+
+def _select_gpu(config: Config) -> None:
+    if not torch.cuda.is_available():
+        return
+    count = torch.cuda.device_count()
+    if config.hardware.gpu >= count:
+        raise ValueError(
+            f"hardware.gpu is {config.hardware.gpu}, but there are {count} GPUs "
+            f"(0 to {count - 1})"
+        )
+    torch.cuda.set_device(config.hardware.gpu)
+
+
+def _device() -> str:
+    return "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def _load_data(config: Config, train: TrainConfig, paths: RunPaths) -> GlyphDataModule:
-    check_reference(config.font.reference)
     data = config.data
     target = FontStack(config.font.target)
     reference = FontStack(config.font.reference)
@@ -141,20 +196,21 @@ def _load_data(config: Config, train: TrainConfig, paths: RunPaths) -> GlyphData
 def _fit(
     config: Config,
     train: TrainConfig,
+    record: dict[str, Any],
     stage: StagePaths,
     module: VQVAEModule | LDMModule,
     data: GlyphDataModule,
     metric: str,
     preview,
 ) -> None:
-    if not train.resume:
-        # Left over from a run that stopped before its first checkpoint.
-        shutil.rmtree(stage.samples, ignore_errors=True)
-    save_record(config, stage.record)
+    resume = stage.checkpoint.is_file()
+    save_record(record, stage.started)
+    MLFLOW_DIR.mkdir(parents=True, exist_ok=True)
     logger = MLFlowLogger(
         experiment_name="hanzigen",
-        run_name=f"{config.name}-{stage.directory.name}",
+        run_name=f"{config.name}-{stage.work.name}",
         tracking_uri=TRACKING_URI,
+        artifact_location=(MLFLOW_DIR / "artifacts").resolve().as_uri(),
     )
     logger.log_hyperparams(config.model_dump(mode="json"))
     exports = [ExportBest(metric, module.export, stage.model)]
@@ -170,12 +226,12 @@ def _fit(
     torch.set_float32_matmul_precision("high")
     trainer = L.Trainer(
         accelerator="auto",
-        devices=1,
+        devices=[config.hardware.gpu] if torch.cuda.is_available() else 1,
         max_epochs=train.epochs,
         precision=train.precision,
         gradient_clip_val=1.0,
         logger=logger,
-        default_root_dir=stage.directory,
+        default_root_dir=stage.work,
         num_sanity_val_steps=0,
         log_every_n_steps=10,
         callbacks=[
@@ -184,7 +240,7 @@ def _fit(
             SampleImages(lambda: module.preview(preview), stage.samples),
             # Keeps one file, `last.ckpt`, with everything needed to resume.
             ModelCheckpoint(
-                dirpath=stage.directory,
+                dirpath=stage.work,
                 filename=stage.checkpoint.stem,
                 enable_version_counter=False,
             ),
@@ -193,8 +249,17 @@ def _fit(
     trainer.fit(
         module,
         datamodule=data,
-        ckpt_path=stage.checkpoint if train.resume else None,
+        ckpt_path=stage.checkpoint if resume else None,
     )
+    if trainer.current_epoch < train.epochs:
+        raise RuntimeError("training stopped early. Run it again to continue.")
+    if resume and not stage.model.is_dir():
+        # Every epoch had already run, so only the last weights are left.
+        print(
+            f"Warning: {stage.model} was deleted after training. The best weights "
+            "are lost, so the weights of the last epoch are saved instead."
+        )
+        for export in exports:
+            export.export(export.directory)
     if not stage.model.is_dir():
         raise RuntimeError(f"training finished but {metric} never gave a usable value")
-    print(f"Best model saved to {stage.model}")

@@ -6,6 +6,9 @@
 #
 # Only `name` and `font.target` must be changed. A line you delete falls back to
 # its default.
+#
+# Training that stops early continues when you run the same command again. A
+# finished stage is skipped. To train it differently, use another `name`.
 
 # Required. Results are saved to outputs/<name>/.
 name: my-font
@@ -32,6 +35,13 @@ data:
   split_ratios: [0.8, 0.2]
   split_seed: 2027
 
+# How training runs. Changing these does not change the result.
+hardware:
+  # Which GPU to use, counting from 0.
+  gpu: 0
+  # true compiles the U-Net of stage 2 with torch.compile.
+  compile: false
+
 # Stage 1: learns to compress and restore glyph images.
 vqvae:
   # Model architecture (a diffusers JSON file). Copy it to try your own.
@@ -48,8 +58,6 @@ vqvae:
   num_workers: 4
   # Fixes the initial weights, the order of the data and the noise.
   seed: 2027
-  # true continues an interrupted training.
-  resume: false
 
 # Stage 2: learns to draw characters in the style of your font.
 ldm:
@@ -64,7 +72,6 @@ ldm:
   precision: bf16-mixed
   num_workers: 4
   seed: 2027
-  resume: false
 
 # Drawing the missing characters.
 inference:

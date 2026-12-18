@@ -1,9 +1,7 @@
 """Stage 2: learn to draw the target glyph, guided by the reference glyph."""
 
 import copy
-import json
-from collections.abc import Sequence
-from dataclasses import asdict
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -58,7 +56,7 @@ class LDMModule(L.LightningModule):
         unet: UNet2DModel,
         scheduler: DDIMScheduler,
         stats: latent.LatentStats,
-        eval_glyphs: GlyphBatch,
+        eval_batches: Iterable[GlyphBatch],
         lr: float,
         epochs: int,
         ema_decays: Sequence[float] = (),
@@ -75,7 +73,7 @@ class LDMModule(L.LightningModule):
             copy.deepcopy(unet).requires_grad_(False).eval() for _ in self.ema_decays
         )
         self.scheduler = scheduler
-        self.eval_glyphs = eval_glyphs
+        self.eval_batches = eval_batches
         self.lr = lr
         self.epochs = epochs
         # Buffers, so a resumed run keeps the values it was started with.
@@ -136,9 +134,16 @@ class LDMModule(L.LightningModule):
         scored = {"val/lpips": self.unet}
         for decay, ema in zip(self.ema_decays, self.ema_unets, strict=True):
             scored[f"val/lpips_{ema_name(decay)}"] = cast("UNet2DModel", ema)
-        for name, unet in scored.items():
-            _, truth, generated = self.preview(self.eval_glyphs, unet)
-            self.log(name, perceptual_distance(generated, truth))
+        totals = dict.fromkeys(scored, 0.0)
+        count = 0
+        for batch in self.eval_batches:
+            count += len(batch["codepoint"])
+            for name, unet in scored.items():
+                _, truth, generated = self.preview(batch, unet)
+                distance = perceptual_distance(generated, truth)
+                totals[name] += distance.item() * len(truth)
+        for name, total in totals.items():
+            self.log(name, total / count)
 
     @torch.no_grad()
     def preview(
@@ -166,9 +171,6 @@ class LDMModule(L.LightningModule):
         return adam_with_cosine_decay(self.unet.parameters(), self.lr, self.epochs)
 
     def export(self, directory: Path, unet: UNet2DModel | None = None) -> None:
-        (unet or self.unet).save_pretrained(directory / "unet")
-        self.scheduler.save_pretrained(directory / "scheduler")
-        stats = latent.LatentStats(self.latent_shift.item(), self.latent_scale.item())
-        (directory / "latent.json").write_text(
-            json.dumps(asdict(stats), indent=2) + "\n", encoding="utf-8"
-        )
+        """Save a U-Net to `directory` and the scheduler next to it."""
+        (unet or self.unet).save_pretrained(directory)
+        self.scheduler.save_pretrained(directory.parent / "scheduler")

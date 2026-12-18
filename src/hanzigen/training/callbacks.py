@@ -50,7 +50,9 @@ class ExportBest(L.Callback):
         return {"best": self.best}
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
-        self.best = state_dict["best"]
+        # If the saved model is gone, the next score saves one again.
+        if self.directory.is_dir():
+            self.best = state_dict["best"]
 
 
 class SampleImages(L.Callback):

@@ -54,6 +54,15 @@ class DataConfig(Section):
         return value
 
 
+class HardwareConfig(Section):
+    """How training runs. It does not change the result."""
+
+    gpu: NonNegativeInt = 0
+    """Which GPU to use, counting from 0."""
+    compile: bool = False
+    """Compile the U-Net with torch.compile (stage 2)."""
+
+
 class TrainConfig(Section):
     architecture: Path
     """Model architecture: a diffusers JSON file."""
@@ -66,8 +75,6 @@ class TrainConfig(Section):
     """Processes that render glyphs."""
     seed: int = 2027
     """Fixes the initial weights, the order of the data and the noise."""
-    resume: bool = False
-    """Continue from the last checkpoint."""
 
 
 class VQVAEConfig(TrainConfig):
@@ -124,6 +131,7 @@ class Config(Section):
     """Name of the output directory."""
     font: FontConfig
     data: DataConfig = Field(default_factory=DataConfig)
+    hardware: HardwareConfig = Field(default_factory=HardwareConfig)
     vqvae: VQVAEConfig = Field(default_factory=VQVAEConfig)
     ldm: LDMConfig = Field(default_factory=LDMConfig)
     inference: InferenceConfig = Field(default_factory=InferenceConfig)
