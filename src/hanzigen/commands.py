@@ -24,6 +24,12 @@ def train_ldm(config: Config) -> None:
     run.train_ldm(config)
 
 
+def generate(config: Config) -> None:
+    from hanzigen.inference import generate as inference
+
+    inference.generate(config)
+
+
 def analyze(config: Config) -> None:
     from hanzigen.fonts.coverage import analyze_coverage
     from hanzigen.fonts.jigmo import check_reference

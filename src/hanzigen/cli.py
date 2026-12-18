@@ -36,7 +36,7 @@ COMMANDS = {
         "Train the latent diffusion model (stage 2)", commands.train_ldm
     ),
     "evaluate": Command("Generate validation glyphs and compute metrics"),
-    "generate": Command("Generate the missing glyphs"),
+    "generate": Command("Generate the missing glyphs", commands.generate),
     "vectorize": Command("Convert PNG glyphs to SVG"),
     "package": Command("Merge the new glyphs into the target font"),
     "run": Command("Run every step in order"),

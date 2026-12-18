@@ -31,10 +31,10 @@ from hanzigen.training.ldm import LDMModule, ema_name
 from hanzigen.training.record import (
     SHARED,
     check_record,
-    fingerprint,
     make_record,
     save_record,
     stage_fields,
+    vqvae_fingerprint,
 )
 from hanzigen.training.splits import load_or_create_splits
 from hanzigen.training.vqvae import VQVAEModule
@@ -53,7 +53,7 @@ def train_vqvae(config: Config) -> None:
     record = make_record(config, "vqvae")
     if _already_trained(record, stage, "vqvae"):
         return
-    _select_gpu(config)
+    select_gpu(config)
     data = _load_data(config, config.vqvae, paths)
 
     L.seed_everything(config.vqvae.seed, workers=True)
@@ -90,13 +90,14 @@ def train_ldm(config: Config) -> None:
         (*SHARED, "architecture", "font_files"),
         "Change them back, or use another name.",
     )
-    weights = vqvae_stage.model / "diffusion_pytorch_model.safetensors"
     latent_file = vqvae_stage.model / LATENT_FILE
     stage = paths.stage("ldm")
-    record = make_record(config, "ldm", vqvae_sha256=fingerprint(weights, latent_file))
+    record = make_record(
+        config, "ldm", vqvae_sha256=vqvae_fingerprint(vqvae_stage.model)
+    )
     if _already_trained(record, stage, "ldm"):
         return
-    _select_gpu(config)
+    select_gpu(config)
     data = _load_data(config, config.ldm, paths)
 
     L.seed_everything(config.ldm.seed, workers=True)
@@ -147,7 +148,7 @@ def _finish(record: dict[str, Any], stage: StagePaths) -> None:
     print(f"Best model saved to {stage.model}")
 
 
-def _select_gpu(config: Config) -> None:
+def select_gpu(config: Config) -> None:
     if not torch.cuda.is_available():
         return
     count = torch.cuda.device_count()

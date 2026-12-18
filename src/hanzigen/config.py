@@ -101,6 +101,8 @@ class InferenceConfig(Section):
     charset: Annotated[list[str], Field(min_length=1)] = ["unicode/core2020"]
     """Characters the font should have: preset names or text files with one
     character per line. `generate` draws the missing ones."""
+    chars: str = ""
+    """Draw exactly these characters instead, for example to try a model."""
     batch_size: PositiveInt = 16
     """Glyphs generated at once. Lower it if you run out of memory."""
     sample_steps: PositiveInt = 50

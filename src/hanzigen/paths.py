@@ -6,6 +6,7 @@
     │   ├── vqvae/         weights, latent.json, training.yaml
     │   ├── unet/          weights, training.yaml
     │   └── scheduler/
+    ├── glyphs/            png/ and generation.yaml, written by `generate`
     └── train/             only needed to continue a training
         ├── vqvae/         last.ckpt, samples/, training.yaml
         └── ldm/           last.ckpt, samples/, training.yaml
@@ -59,6 +60,14 @@ class RunPaths:
     @property
     def coverage_dir(self) -> Path:
         return self.root / self.name / "coverage"
+
+    @property
+    def model_dir(self) -> Path:
+        return self.root / self.name / "model"
+
+    @property
+    def glyphs_dir(self) -> Path:
+        return self.root / self.name / "glyphs"
 
     @property
     def splits_dir(self) -> Path:

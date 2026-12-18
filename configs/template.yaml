@@ -88,6 +88,9 @@ inference:
   #   [jp/jis/l1, jp/joyo]  several together
   #   path/to/chars.txt     your own list, one character per line
   charset: unicode/core2020
+  # Draw exactly these characters instead, for example "龘靐". Empty: what the
+  # font is missing from `charset`.
+  chars: ""
   # Glyphs drawn at once. Only affects speed and memory.
   batch_size: 16
   # More steps are slower and may look better.

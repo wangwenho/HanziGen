@@ -33,15 +33,25 @@ def make_record(config: Config, stage: str, **extra: Any) -> dict[str, Any]:
     `stage`, and anything else that must not change."""
     architecture = getattr(config, stage).architecture
     content = json.loads(architecture.read_text(encoding="utf-8"))
-    fonts = {
+    files = {"architecture": content, "font_files": font_files(config)}
+    return config.model_dump(mode="json") | files | extra
+
+
+def font_files(config: Config) -> dict[str, str]:
+    """Fingerprints, so a font replaced under the same path is noticed."""
+    return {
         role: fingerprint(*FontStack(path).paths)
         for role, path in (
             ("target", config.font.target),
             ("reference", config.font.reference),
         )
     }
-    files = {"architecture": content, "font_files": fonts}
-    return config.model_dump(mode="json") | files | extra
+
+
+def vqvae_fingerprint(model: Path) -> str:
+    """Of the weights and the latent spread a U-Net is trained with."""
+    weights = model / "diffusion_pytorch_model.safetensors"
+    return fingerprint(weights, model / "latent.json")
 
 
 def save_record(record: dict[str, Any], path: Path) -> None:
