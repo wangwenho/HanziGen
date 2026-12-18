@@ -69,7 +69,9 @@ def main(names: list[str]) -> None:
         loss = series(client, run_ids, "val/loss")
         train_loss = series(client, run_ids, "train/loss")
         if not lpips:
-            rows.append(f"| {name} | {params:.2f} | | | | | | {hours} | {gigabytes} | {status or 'not run'} |")
+            rows.append(
+                f"| {name} | {params:.2f} | | | | | | {hours} | {gigabytes} | {status or 'not run'} |"
+            )
             continue
         curves[name] = {round(s / steps_per_epoch): v for s, v in lpips.items()}
         epoch_of = curves[name]
@@ -82,8 +84,10 @@ def main(names: list[str]) -> None:
             f"{last_train:.5f} | {len(lpips)} | {hours} | {gigabytes} | {status} |"
         )
 
-    print("| run | params (M) | best val/lpips (epoch) | last val/lpips (epoch) | "
-          "last val/loss | last train/loss (last step) | evals | hours | GPU GB | status |")
+    print(
+        "| run | params (M) | best val/lpips (epoch) | last val/lpips (epoch) | "
+        "last val/loss | last train/loss (last step) | evals | hours | GPU GB | status |"
+    )
     print("|---|---|---|---|---|---|---|---|---|---|")
     print("\n".join(rows))
 
@@ -93,7 +97,10 @@ def main(names: list[str]) -> None:
         print("| epoch | " + " | ".join(curves) + " |")
         print("|---|" + "---|" * len(curves))
         for epoch in epochs:
-            cells = (f"{curve[epoch]:.5f}" if epoch in curve else "" for curve in curves.values())
+            cells = (
+                f"{curve[epoch]:.5f}" if epoch in curve else ""
+                for curve in curves.values()
+            )
             print(f"| {epoch} | " + " | ".join(cells) + " |")
 
 

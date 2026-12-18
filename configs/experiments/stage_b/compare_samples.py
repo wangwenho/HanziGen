@@ -25,6 +25,7 @@ Three images are written to outputs/_experiments/stage_b/seeds/:
 import csv
 import json
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import torch
@@ -74,7 +75,9 @@ def generate(run: str, codepoints: list[int], device: str) -> dict[int, torch.Te
     dataset, all_codes = load_val_set(run)
     vqvae = load_vqvae(paths.stage("vqvae").model).to(device).eval()
     unet = UNet2DModel.from_pretrained(model_dir / "unet").to(device).eval()
-    scheduler = DDIMScheduler.from_pretrained(model_dir / "scheduler")
+    scheduler = cast(
+        "DDIMScheduler", DDIMScheduler.from_pretrained(model_dir / "scheduler")
+    )
     stats = json.loads((model_dir / "latent.json").read_text(encoding="utf-8"))
     shift, scale = stats["shift"], stats["scale"]
 

@@ -48,6 +48,7 @@ import math
 import os
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import torch
@@ -179,8 +180,11 @@ def glyph_scores(
     mse = (image - truth).square().mean().item()
     scores = {
         "psnr": 10 * math.log10(4.0 / max(mse, 1e-12)),
-        "ssim": structural_similarity_index_measure(
-            image[None], truth[None], data_range=2.0
+        "ssim": cast(
+            "torch.Tensor",
+            structural_similarity_index_measure(
+                image[None], truth[None], data_range=2.0
+            ),
         ).item(),
         "lpips": lpips,
     }
@@ -243,10 +247,9 @@ def fingerprint(directory: Path) -> str:
 
 
 def loader_for(dataset: GlyphPairDataset, batch_size: int, limit: int | None):
-    if limit:
-        dataset = torch.utils.data.Subset(dataset, range(limit))
+    data = torch.utils.data.Subset(dataset, range(limit)) if limit else dataset
     return DataLoader(
-        dataset, batch_size=batch_size, shuffle=False, collate_fn=default_collate
+        data, batch_size=batch_size, shuffle=False, collate_fn=default_collate
     )
 
 
@@ -255,7 +258,7 @@ def evaluate_floor(
     run: str, batch_size: int, device: str, limit: int | None
 ) -> list[dict]:
     """The target glyphs restored by the VQ-VAE alone."""
-    dataset, codepoints = load_val_set(run)
+    dataset, _codepoints = load_val_set(run)
     vqvae = load_vqvae(RunPaths(split_spec(run)[0]).stage("vqvae").model)
     vqvae = vqvae.to(device).eval()
     rows = []
@@ -279,10 +282,12 @@ def evaluate_run(
 ) -> list[dict]:
     paths = RunPaths(split_spec(run)[0])
     model_dir = model_folder(run)
-    dataset, codepoints = load_val_set(run)
+    dataset, _codepoints = load_val_set(run)
     vqvae = load_vqvae(paths.stage("vqvae").model).to(device).eval()
     unet = UNet2DModel.from_pretrained(model_dir / "unet").to(device).eval()
-    scheduler = DDIMScheduler.from_pretrained(model_dir / "scheduler")
+    scheduler = cast(
+        "DDIMScheduler", DDIMScheduler.from_pretrained(model_dir / "scheduler")
+    )
     stats = json.loads((model_dir / "latent.json").read_text(encoding="utf-8"))
     shift, scale = stats["shift"], stats["scale"]
 
@@ -318,7 +323,7 @@ def count_parameters(run: str) -> float:
 
 
 def paired_bootstrap(
-    first: Sequence[float], second: Sequence[float]
+    first: Sequence[float] | np.ndarray, second: Sequence[float] | np.ndarray
 ) -> tuple[float, float, float]:
     """Mean of first - second over the glyphs, and its 95% bootstrap interval."""
     difference = np.asarray(first) - np.asarray(second)
@@ -329,11 +334,11 @@ def paired_bootstrap(
 
 
 def mean_interval(values: Sequence[float]) -> tuple[float, float, float]:
-    values = np.asarray(values)
+    array = np.asarray(values)
     generator = np.random.default_rng(SEED)
-    picks = generator.integers(0, len(values), (BOOTSTRAPS, len(values)))
-    low, high = np.percentile(values[picks].mean(axis=1), [2.5, 97.5])
-    return float(values.mean()), float(low), float(high)
+    picks = generator.integers(0, len(array), (BOOTSTRAPS, len(array)))
+    low, high = np.percentile(array[picks].mean(axis=1), [2.5, 97.5])
+    return float(array.mean()), float(low), float(high)
 
 
 # --- report ----------------------------------------------------------------------
@@ -375,6 +380,7 @@ def logged_validation(run: str) -> tuple[float, int] | None:
 
         client = mlflow.tracking.MlflowClient("sqlite:///mlruns.db")
         experiment = client.get_experiment_by_name("hanzigen")
+        assert experiment is not None
         found = client.search_runs(
             [experiment.experiment_id],
             filter_string=f"tags.mlflow.runName = '{split_spec(run)[0]}-ldm'",
@@ -385,8 +391,8 @@ def logged_validation(run: str) -> tuple[float, int] | None:
         best = min(history, key=lambda m: m.value)
         steps = client.get_metric_history(found[0].info.run_id, "epoch")
         epoch = min(steps, key=lambda m: abs(m.step - best.step)).value
-        return best.value, int(round(epoch)) + 1
-    except Exception as error:  # the report must not depend on MLflow
+        return best.value, round(epoch) + 1
+    except Exception as error:  # noqa: BLE001  the report must not depend on MLflow
         print(f"  could not read MLflow for {run}: {error}")
         return None
 
@@ -433,16 +439,20 @@ def write_report(rows: list[dict], runs: list[str], codepoints: list[int]) -> No
     lines = [
         "# Stage B LDM evaluation (validation glyphs, seed 0 draws)",
         "",
-        f"{len(codepoints)} validation glyphs: {len(held_out)} held out, "
-        f"{len(tuned)} tuned (first {EVAL_GLYPHS} of val.txt).",
+        (
+            f"{len(codepoints)} validation glyphs: {len(held_out)} held out, "
+            f"{len(tuned)} tuned (first {EVAL_GLYPHS} of val.txt)."
+        ),
         "Drawn in fp32 with 50-step DDIM and noise seed 0, as in training.",
         "`vq-floor` is the target glyph restored by the VQ-VAE alone.",
         "",
         "## Check against the training log",
         "",
-        "Mean LPIPS of the 64 tuned glyphs recomputed here (fp32, per-glyph "
-        "LPIPS averaged) against the best `val/lpips` in MLflow (bf16 autocast "
-        "may apply during training).",
+        (
+            "Mean LPIPS of the 64 tuned glyphs recomputed here (fp32, per-glyph "
+            "LPIPS averaged) against the best `val/lpips` in MLflow (bf16 autocast "
+            "may apply during training)."
+        ),
         "",
         "| run | params (M) | MLflow best val/lpips (epoch) | recomputed, tuned 64 |",
         "|---|---|---|---|",
@@ -483,17 +493,21 @@ def write_report(rows: list[dict], runs: list[str], codepoints: list[int]) -> No
     lines += [
         "## Topology and background dirt (all glyphs)",
         "",
-        f"Specks and pinholes under {CLEAN_PIXELS} px are removed from both images "
-        f"first. Components: 8-connected ink. Holes: 4-connected background "
-        f"regions off the border. `diff` is generated minus target "
-        f"(positive components = broken or extra strokes, negative = glued). "
-        f"Dirt is measured farther than {FAR_PIXELS} px from the target ink: "
-        f"`bg noise` is the mean ink level, `speckle` the share of pixels above "
-        f"{SPECKLE_DARKNESS}, `stray` the mean number of raw ink blobs lying "
-        f"entirely in that background.",
+        (
+            f"Specks and pinholes under {CLEAN_PIXELS} px are removed from both images "
+            f"first. Components: 8-connected ink. Holes: 4-connected background "
+            f"regions off the border. `diff` is generated minus target "
+            f"(positive components = broken or extra strokes, negative = glued). "
+            f"Dirt is measured farther than {FAR_PIXELS} px from the target ink: "
+            f"`bg noise` is the mean ink level, `speckle` the share of pixels above "
+            f"{SPECKLE_DARKNESS}, `stray` the mean number of raw ink blobs lying "
+            f"entirely in that background."
+        ),
         "",
-        "| run | components error | holes error | diff comp. | diff holes | "
-        "topology match | bg noise | speckle | stray blobs | glyphs with stray |",
+        (
+            "| run | components error | holes error | diff comp. | diff holes | "
+            "topology match | bg noise | speckle | stray blobs | glyphs with stray |"
+        ),
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for run in order:
@@ -516,9 +530,11 @@ def write_report(rows: list[dict], runs: list[str], codepoints: list[int]) -> No
         lines += [
             f"## Paired differences (first - second), {groups[key][1]}",
             "",
-            "Interval: 95% paired bootstrap over validation glyphs. It covers glyph "
-            "sampling only, not training noise. A + sign is better for PSNR, SSIM, "
-            "IoU and topology match; a - sign is better for the others.",
+            (
+                "Interval: 95% paired bootstrap over validation glyphs. It covers glyph "
+                "sampling only, not training noise. A + sign is better for PSNR, SSIM, "
+                "IoU and topology match; a - sign is better for the others."
+            ),
             "",
             "| pair | metric | mean difference | 95% interval |",
             "|---|---|---|---|",
@@ -547,8 +563,10 @@ def write_report(rows: list[dict], runs: list[str], codepoints: list[int]) -> No
         lines += [
             "## DDIM noise-seed spread (all glyphs, same trained model)",
             "",
-            "Only the starting noise of the sampler changes. This is smaller than, "
-            "and different from, the noise between training seeds.",
+            (
+                "Only the starting noise of the sampler changes. This is smaller than, "
+                "and different from, the noise between training seeds."
+            ),
             "",
             "| run | " + " | ".join(f"LPIPS seed {s}" for s in seeds) + " | std |",
             "|---|" + "---|" * (len(seeds) + 1),

@@ -135,7 +135,7 @@ class LDMModule(L.LightningModule):
             return
         scored = {"val/lpips": self.unet}
         for decay, ema in zip(self.ema_decays, self.ema_unets, strict=True):
-            scored[f"val/lpips_{ema_name(decay)}"] = ema
+            scored[f"val/lpips_{ema_name(decay)}"] = cast("UNet2DModel", ema)
         for name, unet in scored.items():
             _, truth, generated = self.preview(self.eval_glyphs, unet)
             self.log(name, perceptual_distance(generated, truth))

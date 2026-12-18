@@ -36,15 +36,17 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import torch
+from diffusers.models.autoencoders.vq_model import VQModel
 from scipy import ndimage
 from torch.utils.data import DataLoader, default_collate
 from torchmetrics.functional.image import structural_similarity_index_measure
 
 from hanzigen.charsets.registry import read_charset
-from hanzigen.config import load_config
+from hanzigen.config import Config, load_config
 from hanzigen.data.dataset import GlyphPairDataset
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
@@ -60,7 +62,7 @@ SEED = 2027
 BOOTSTRAPS = 10_000
 
 
-def load_val_set(run: str) -> tuple[GlyphPairDataset, list[int], object]:
+def load_val_set(run: str) -> tuple[GlyphPairDataset, list[int], Config]:
     """The validation pairs of `run`, rendered exactly as in training."""
     paths = RunPaths(run)
     config = load_config(paths.stage("vqvae").record)
@@ -85,7 +87,7 @@ def topology(ink: np.ndarray) -> tuple[int, int]:
 
 @torch.no_grad()
 def restore_and_score(
-    model: torch.nn.Module,
+    model: VQModel,
     images: torch.Tensor,
     codes: int,
     counts: torch.Tensor,
@@ -100,12 +102,10 @@ def restore_and_score(
     ssim = structural_similarity_index_measure(
         restored, images, data_range=2.0, reduction="none"
     )
-    scores["ssim"] = ssim.tolist()
+    scores["ssim"] = cast("torch.Tensor", ssim).tolist()
     for truth, image in zip(images, restored, strict=True):
         # One image at a time, so every glyph has its own score.
-        scores["lpips"].append(
-            perceptual_distance(image[None], truth[None]).item()
-        )
+        scores["lpips"].append(perceptual_distance(image[None], truth[None]).item())
         ink_truth = (truth[0] < 0).cpu().numpy()
         ink_image = (image[0] < 0).cpu().numpy()
         union = (ink_truth | ink_image).sum()
@@ -124,7 +124,7 @@ def codebook_stats(counts: torch.Tensor) -> dict[str, float]:
     nonzero = probabilities[probabilities > 0]
     entropy = -(nonzero * nonzero.log()).sum()
     return {
-        "codes": int(len(counts)),
+        "codes": len(counts),
         "used": int((counts > 0).sum()),
         "used_fraction": float((counts > 0).sum() / len(counts)),
         "perplexity": float(entropy.exp()),
@@ -193,14 +193,14 @@ def write_outputs(results: list[dict]) -> None:
         lines += [
             f"## {font} glyphs",
             "",
-            "| run | params (M) | LPIPS | SSIM | IoU | lost ink | extra ink | "
-            "components differ | codes used | perplexity |",
+            (
+                "| run | params (M) | LPIPS | SSIM | IoU | lost ink | extra ink | "
+                "components differ | codes used | perplexity |"
+            ),
             "|---|---|---|---|---|---|---|---|---|---|",
         ]
         for result in results:
-            mean = {
-                name: np.mean(result["per_glyph"][font][name]) for name in METRICS
-            }
+            mean = {name: np.mean(result["per_glyph"][font][name]) for name in METRICS}
             book = result["codebook"][font]
             lines.append(
                 f"| {result['run']} | {result['params_m']:.3f} | "
@@ -286,7 +286,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("runs", nargs="*", default=DEFAULT_RUNS)
     parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--device", default="cuda" if torch.cuda.is_available() else "cpu"
+    )
     args = parser.parse_args()
 
     results = [evaluate(run, args.batch_size, args.device) for run in args.runs]

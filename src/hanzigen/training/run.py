@@ -2,9 +2,11 @@
 
 import functools
 import shutil
+from typing import cast
 
 import lightning as L
 import torch
+from diffusers.models.unets.unet_2d import UNet2DModel
 from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import MLFlowLogger
 
@@ -161,7 +163,7 @@ def _fit(
             exports.append(
                 ExportBest(
                     f"val/lpips_{ema_name(decay)}",
-                    functools.partial(module.export, unet=ema),
+                    functools.partial(module.export, unet=cast("UNet2DModel", ema)),
                     stage.ema_model(decay),
                 )
             )

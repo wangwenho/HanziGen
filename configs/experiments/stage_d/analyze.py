@@ -42,7 +42,11 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "stage_b"))
-from seed_analysis import compare, excludes_zero, pooled_sd
+from seed_analysis import (  # ty: ignore[import-not-found]
+    compare,
+    excludes_zero,
+    pooled_sd,
+)
 
 OUT = Path("outputs/_experiments/stage_d")
 BASELINE_CSV = Path("outputs/_experiments/stage_b/seeds/eval_per_glyph.csv")
@@ -344,6 +348,7 @@ def curves(run: str, variant: str) -> list[float] | None:
 
         client = MlflowClient("sqlite:///mlruns.db")
         experiment = client.get_experiment_by_name("hanzigen")
+        assert experiment is not None
         found = client.search_runs(
             [experiment.experiment_id],
             filter_string=f"tags.mlflow.runName = '{run}-ldm'",
