@@ -55,8 +55,8 @@ vqvae:
 ldm:
   architecture: configs/models/unet.json
   batch_size: 16
-  epochs: 250
-  lr: 5.0e-4
+  epochs: 200
+  lr: 3.0e-4
   # Moving averages of the U-Net weights, for example [0.999, 0.9999]. Each is
   # drawn and scored next to the raw weights, and the best is saved as
   # model_ema<decay>. Empty: none.

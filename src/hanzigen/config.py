@@ -80,8 +80,8 @@ class VQVAEConfig(TrainConfig):
 class LDMConfig(TrainConfig):
     architecture: Path = Path("configs/models/unet.json")
     batch_size: PositiveInt = 16
-    epochs: PositiveInt = 250
-    lr: PositiveFloat = 5e-4
+    epochs: PositiveInt = 200
+    lr: PositiveFloat = 3e-4
     ema_decays: list[Annotated[float, Field(gt=0, lt=1)]] = []
     """Also keep exponential moving averages of the U-Net weights with these decays
     (for example 0.999 0.9999), draw and score them next to the raw weights, and

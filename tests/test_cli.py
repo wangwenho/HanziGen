@@ -30,7 +30,7 @@ def test_priority_flag_over_yaml_over_default(config_path: Path) -> None:
     assert config is not None
     assert config.ldm.batch_size == 4  # flag
     assert config.name == "my-font"  # YAML
-    assert config.ldm.epochs == 250  # default
+    assert config.ldm.epochs == 200  # default
 
 
 def test_yaml_kept_without_flags(config_path: Path) -> None:
