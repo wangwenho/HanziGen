@@ -6,7 +6,9 @@
     │   ├── vqvae/         weights, latent.json, training.yaml
     │   ├── unet/          weights, training.yaml
     │   └── scheduler/
-    ├── glyphs/            png/ and generation.yaml, written by `generate`
+    ├── glyphs/            png/, svg/ and generation.yaml
+    ├── fonts/             written by `package`
+    ├── eval/              written by `evaluate`
     └── train/             only needed to continue a training
         ├── vqvae/         last.ckpt, samples/, training.yaml
         └── ldm/           last.ckpt, samples/, training.yaml
@@ -68,6 +70,14 @@ class RunPaths:
     @property
     def glyphs_dir(self) -> Path:
         return self.root / self.name / "glyphs"
+
+    @property
+    def eval_dir(self) -> Path:
+        return self.root / self.name / "eval"
+
+    @property
+    def fonts_dir(self) -> Path:
+        return self.root / self.name / "fonts"
 
     @property
     def splits_dir(self) -> Path:

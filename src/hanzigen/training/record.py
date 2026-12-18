@@ -25,7 +25,7 @@ SHARED = (
 )
 # Settings of a stage that do not change its result. `architecture` is a path:
 # what the file says is compared instead.
-FREE = ("architecture", "num_workers")
+FREE = ("architecture", "num_workers", "sample_every")
 
 
 def make_record(config: Config, stage: str, **extra: Any) -> dict[str, Any]:

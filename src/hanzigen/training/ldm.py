@@ -19,8 +19,6 @@ from hanzigen.models import latent
 from hanzigen.models.diffusion import sample
 from hanzigen.training.optim import adam_with_cosine_decay
 
-# Drawing glyphs takes many U-Net passes, so quality is only measured now and then.
-EVAL_EVERY = 10
 SAMPLE_STEPS = 50
 # LPIPS on all 64 evaluation glyphs at once needs about 4 GB at 512 px, more than a
 # training step; a few glyphs at a time give the same mean with a small peak.
@@ -60,6 +58,7 @@ class LDMModule(L.LightningModule):
         lr: float,
         epochs: int,
         ema_decays: Sequence[float] = (),
+        score_every: int = 10,
     ) -> None:
         super().__init__()
         self.vqvae = vqvae.requires_grad_(False).eval()
@@ -76,6 +75,7 @@ class LDMModule(L.LightningModule):
         self.eval_batches = eval_batches
         self.lr = lr
         self.epochs = epochs
+        self.score_every = score_every
         # Buffers, so a resumed run keeps the values it was started with.
         self.register_buffer("latent_shift", torch.tensor(stats.shift))
         self.register_buffer("latent_scale", torch.tensor(stats.scale))
@@ -129,7 +129,7 @@ class LDMModule(L.LightningModule):
 
     def on_validation_epoch_end(self) -> None:
         epoch = self.current_epoch + 1
-        if epoch % EVAL_EVERY and epoch != self.epochs:
+        if epoch % self.score_every and epoch != self.epochs:
             return
         scored = {"val/lpips": self.unet}
         for decay, ema in zip(self.ema_decays, self.ema_unets, strict=True):

@@ -114,6 +114,7 @@ def train_ldm(config: Config) -> None:
         lr=config.ldm.lr,
         epochs=config.ldm.epochs,
         ema_decays=config.ldm.ema_decays,
+        score_every=config.ldm.score_every,
     )
     if config.hardware.compile:
         module.unet.compile()  # in place, so the names of the weights stay
@@ -238,7 +239,9 @@ def _fit(
         callbacks=[
             StopOnDivergence(),
             *exports,
-            SampleImages(lambda: module.preview(preview), stage.samples),
+            SampleImages(
+                lambda: module.preview(preview), stage.samples, train.sample_every
+            ),
             # Keeps one file, `last.ckpt`, with everything needed to resume.
             ModelCheckpoint(
                 dirpath=stage.work,

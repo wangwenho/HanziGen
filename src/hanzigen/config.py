@@ -73,6 +73,8 @@ class TrainConfig(Section):
     """Mixed precision saves GPU memory. 16-mixed can make the VQ-VAE diverge."""
     num_workers: NonNegativeInt = 4
     """Processes that render glyphs."""
+    sample_every: PositiveInt = 5
+    """Save a grid of sample glyphs every this many epochs."""
     seed: int = 2027
     """Fixes the initial weights, the order of the data and the noise."""
 
@@ -89,6 +91,9 @@ class LDMConfig(TrainConfig):
     batch_size: PositiveInt = 16
     epochs: PositiveInt = 200
     lr: PositiveFloat = 3e-4
+    score_every: PositiveInt = 10
+    """Draw the validation glyphs and compute LPIPS every this many epochs. The
+    best of these is the model that is kept."""
     ema_decays: list[Annotated[float, Field(gt=0, lt=1)]] = []
     """Also keep exponential moving averages of the U-Net weights with these decays
     (for example 0.999 0.9999), draw and score them next to the raw weights, and
@@ -96,7 +101,7 @@ class LDMConfig(TrainConfig):
 
 
 class InferenceConfig(Section):
-    """Used by `evaluate` and `generate`."""
+    """Used by `generate`."""
 
     charset: Annotated[list[str], Field(min_length=1)] = ["unicode/core2020"]
     """Characters the font should have: preset names or text files with one
@@ -126,6 +131,52 @@ class InferenceConfig(Section):
         return value
 
 
+class VectorizeConfig(Section):
+    """Used by `vectorize`: how the outlines are traced."""
+
+    threshold: Annotated[int, Field(ge=1, le=255)] = 128
+    """Grey level below which a pixel is ink. Higher makes strokes bolder."""
+    speck_size: NonNegativeFloat = 4
+    """Drop specks smaller than this many pixels across."""
+    corner_angle: Annotated[float, Field(gt=0, le=180)] = 30
+    """Turns of at least this many degrees are sharp corners; gentler ones are
+    smoothed."""
+    tolerance: PositiveFloat = 0.25
+    """Largest distance, in pixels, of an outline from the edge in the image.
+    Smaller follows the image more closely and keeps more of its unevenness."""
+    min_line: PositiveFloat = 12
+    """Shortest stretch, in pixels, that is taken to be a straight line."""
+    num_workers: NonNegativeInt = 8
+    """Processes that trace glyphs."""
+
+
+class EvaluateConfig(Section):
+    """Used by `evaluate`."""
+
+    splits: Annotated[list[Literal["train", "val"]], Field(min_length=1)] = [
+        "train",
+        "val",
+    ]
+    """Which glyphs to score; each set is reported on its own."""
+    batch_size: PositiveInt = 16
+    sample_steps: PositiveInt = 50
+    seed: int = 0
+    """0 is the noise training scores with."""
+    worst: PositiveInt = 16
+    """Glyphs of the highest LPIPS shown in `worst.png`."""
+
+
+class PackageConfig(Section):
+    """Used by `package`."""
+
+    family_name: str = ""
+    """Family name of the new font. Empty: the name of the target font followed by
+    HanziGen. Some licenses reserve the original name: then choose another."""
+    curve_error: PositiveFloat = 1.0
+    """Largest distance, in font units, between a traced curve and the TrueType
+    one. Smaller follows the outline more closely and makes a larger file."""
+
+
 class Config(Section):
     """One file per font, covering every step."""
 
@@ -137,6 +188,9 @@ class Config(Section):
     vqvae: VQVAEConfig = Field(default_factory=VQVAEConfig)
     ldm: LDMConfig = Field(default_factory=LDMConfig)
     inference: InferenceConfig = Field(default_factory=InferenceConfig)
+    vectorize: VectorizeConfig = Field(default_factory=VectorizeConfig)
+    package: PackageConfig = Field(default_factory=PackageConfig)
+    evaluate: EvaluateConfig = Field(default_factory=EvaluateConfig)
 
 
 def load_config(path: Path) -> Config:

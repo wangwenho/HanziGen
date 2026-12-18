@@ -8,6 +8,8 @@ import yaml
 from conftest import MakeFont
 from test_training import CHARACTERS, config, run  # noqa: F401  (fixture)
 
+from hanzigen.inference import evaluate
+
 MISSING = "百千"  # the reference font below has the first one only
 
 
@@ -96,3 +98,26 @@ def test_generating_needs_a_trained_model(
 ) -> None:
     assert run("generate", config) == 1
     assert "no finished model" in capsys.readouterr().err
+
+
+def test_the_validation_glyphs_are_scored(
+    trained: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The real metric downloads a pretrained network.
+    monkeypatch.setattr(
+        evaluate,
+        "learned_perceptual_image_patch_similarity",
+        lambda a, b, reduction: (a - b).abs().mean(dim=(1, 2, 3)),
+    )
+
+    assert run("evaluate", trained, "--evaluate.sample-steps", "2") == 0
+
+    output = Path("outputs/demo/eval")
+    report = json.loads((output / "metrics.json").read_text())
+    for split in ("train", "val"):
+        glyphs = Path(f"outputs/demo/splits/{split}.txt").read_text("utf-8").split()
+        assert report[split]["glyphs"] == len(glyphs)
+        assert set(report[split]["mean"]) == {"lpips", "psnr", "ssim"}
+        for folder in ("gen", "gt"):
+            assert len(list((output / split / folder).iterdir())) == len(glyphs)
+        assert (output / split / "worst.png").is_file()

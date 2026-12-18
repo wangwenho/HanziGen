@@ -3,6 +3,11 @@
 Heavy modules are imported inside the functions so that `--help` stays fast.
 """
 
+import re
+from pathlib import Path
+
+import yaml
+
 from hanzigen.config import Config
 
 
@@ -10,6 +15,62 @@ def fetch() -> None:
     from hanzigen.fonts.jigmo import ensure_jigmo
 
     print(f"Jigmo is ready in {ensure_jigmo()}")
+
+
+def init(font: Path, name: str | None) -> None:
+    """Write a short config for `font` in `configs/`."""
+    from hanzigen.fonts.stack import FontStack
+    from hanzigen.inference.package import packageable_font
+
+    fonts = FontStack(font)
+    name = name or re.sub(r"\s+", "-", font.stem if font.is_file() else font.name)
+    settings = {"name": name, "font": {"target": str(font)}}
+    Config.model_validate(settings)
+    path = Path("configs") / f"{name}.yaml"
+    path.parent.mkdir(exist_ok=True)
+    text = yaml.safe_dump(settings, sort_keys=False, allow_unicode=True)
+    try:
+        with path.open("x", encoding="utf-8") as file:
+            file.write(
+                "# Every setting and its default: configs/template.yaml\n" + text
+            )
+    except FileExistsError:
+        raise FileExistsError(
+            f"{path} already exists. Edit it, or choose another --name."
+        ) from None
+    print(f"Wrote {path}")
+    try:
+        packageable_font(fonts)
+    except ValueError as error:
+        print(f"Warning: {error}")
+    print(f"Next: uv run hanzigen run --config {path}")
+
+
+def run(config: Config) -> None:
+    """Every step from training to the new font. Finished steps are skipped."""
+    from hanzigen.fonts.jigmo import DEFAULT_DIR, ensure_jigmo
+    from hanzigen.fonts.stack import FontStack
+    from hanzigen.inference.package import packageable_font
+    from hanzigen.paths import RunPaths
+
+    # Found out now rather than after hours of training.
+    packageable_font(FontStack(config.font.target))
+    if config.font.reference == DEFAULT_DIR:
+        ensure_jigmo()
+
+    for title, step in (
+        ("Stage 1: VQ-VAE", train_vqvae),
+        ("Stage 2: U-Net", train_ldm),
+        ("Drawing the missing glyphs", generate),
+    ):
+        print(f"\n== {title}")
+        step(config)
+    if not any((RunPaths(config.name).glyphs_dir / "png").glob("U+*.png")):
+        print("The font is missing nothing from the charset: no new font needed.")
+        return
+    for title, step in (("Tracing outlines", vectorize), ("Writing the font", package)):
+        print(f"\n== {title}")
+        step(config)
 
 
 def train_vqvae(config: Config) -> None:
@@ -28,6 +89,24 @@ def generate(config: Config) -> None:
     from hanzigen.inference import generate as inference
 
     inference.generate(config)
+
+
+def evaluate(config: Config) -> None:
+    from hanzigen.inference import evaluate as inference
+
+    inference.evaluate(config)
+
+
+def vectorize(config: Config) -> None:
+    from hanzigen.inference import vectorize as inference
+
+    inference.vectorize(config)
+
+
+def package(config: Config) -> None:
+    from hanzigen.inference import package as inference
+
+    inference.package(config)
 
 
 def analyze(config: Config) -> None:

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from hanzigen.cli import COMMANDS, main, parse_args
+from hanzigen.config import Config
 
 
 @pytest.fixture
@@ -27,7 +28,7 @@ def test_priority_flag_over_yaml_over_default(config_path: Path) -> None:
     )
 
     assert command == "train-ldm"
-    assert config is not None
+    assert isinstance(config, Config)
     assert config.ldm.batch_size == 4  # flag
     assert config.name == "my-font"  # YAML
     assert config.ldm.epochs == 200  # default
@@ -36,14 +37,14 @@ def test_priority_flag_over_yaml_over_default(config_path: Path) -> None:
 def test_yaml_kept_without_flags(config_path: Path) -> None:
     _, config = parse_args(["train-ldm", "--config", str(config_path)])
 
-    assert config is not None
+    assert isinstance(config, Config)
     assert config.ldm.batch_size == 8
 
 
 def test_flags_alone_are_enough() -> None:
     _, config = parse_args(["analyze", "--name", "a", "--font.target", "fonts/a"])
 
-    assert config is not None
+    assert isinstance(config, Config)
     assert config.font.target == Path("fonts/a")
 
 

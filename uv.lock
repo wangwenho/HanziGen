@@ -992,6 +992,7 @@ version = "2.0.0.dev0"
 source = { editable = "." }
 default-groups = ["cu130", "dev"]
 dependencies = [
+    { name = "contourpy" },
     { name = "diffusers" },
     { name = "fonttools" },
     { name = "freetype-py" },
@@ -1004,7 +1005,6 @@ dependencies = [
     { name = "safetensors" },
     { name = "torchmetrics", extra = ["image"] },
     { name = "tyro" },
-    { name = "vtracer" },
 ]
 
 [package.dev-dependencies]
@@ -1030,6 +1030,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "contourpy", specifier = ">=1.3" },
     { name = "diffusers", specifier = ">=0.43.0" },
     { name = "fonttools", specifier = ">=4.69.1" },
     { name = "freetype-py", specifier = ">=2.5.1" },
@@ -1042,7 +1043,6 @@ requires-dist = [
     { name = "safetensors", specifier = ">=0.8.0" },
     { name = "torchmetrics", extras = ["image"], specifier = ">=1.9.0" },
     { name = "tyro", specifier = ">=1.0.17" },
-    { name = "vtracer", specifier = ">=1.0.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -3354,29 +3354,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/b5/ed/e5edf642fd8ce51f4695d71ce6ac8a3396bf04ddc0c58fa1e88979096117/uvicorn-0.56.0.tar.gz", hash = "sha256:060a22a20146effda0dc29a84b500504a5645f357b796f2e53c075b39c3ca440", size = 116944, upload-time = "2026-12-07T13:56:52.882Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/89/03/e02c59c64b5e225d7a277e10586ac3e60ddb3c9ee839ce201313520d914a/uvicorn-0.56.0-py3-none-any.whl", hash = "sha256:978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d", size = 88595, upload-time = "2026-12-07T13:56:51.747Z" },
-]
-
-[[package]]
-name = "vtracer"
-version = "1.0.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/26/81/78bebb9ef03d297fc3b704d853deaf95a5e58d1fdc95591b66850b14eafa/vtracer-1.0.0.tar.gz", hash = "sha256:45f349f4e606a5f3c175d3793a02689b2bb2b3e424bbcf5ec1d57cb5e7346bc1", size = 109189, upload-time = "2026-11-30T00:20:07.472Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c2/d1/0ec201754e3d87bccce2d46071b32d29e154e7c56d3b3f9b82fa77c3d994/vtracer-1.0.0-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:c782c0d82448cb366d592523924e3695c4e6318a53958cb9b6490d56061c8c75", size = 1111648, upload-time = "2026-11-30T00:19:49.39Z" },
-    { url = "https://files.pythonhosted.org/packages/90/c5/938097e0dd7a94c4bbd2bcd038092972841c0de0e85bbaff08cf80973126/vtracer-1.0.0-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:740d8a92212ac73f3ef9fa376157b4807fab3f564a29cfc8dfe57b126e9a9d8c", size = 1085316, upload-time = "2026-11-30T00:19:50.761Z" },
-    { url = "https://files.pythonhosted.org/packages/3a/89/a7c7f2f7bbf3ea6a7e608858ee26f9fec51cc082f59c168d622d2be65d98/vtracer-1.0.0-cp38-abi3-manylinux1_i686.manylinux_2_5_i686.whl", hash = "sha256:80c67473b8f5dc95841e1f8d7bd0ca92c47979ba7a86eb0aedd7d35a344251f2", size = 1319579, upload-time = "2026-11-30T00:19:52.016Z" },
-    { url = "https://files.pythonhosted.org/packages/9d/7c/e90934124b0dc3d4a29b2fb4709fc8bfa903eaab59f13de953ee99d0956b/vtracer-1.0.0-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:c1b7f5848cce2701773a7d0c887fae9ec2670e607128826489c3ba6faedbeec2", size = 1188845, upload-time = "2026-11-30T00:19:53.135Z" },
-    { url = "https://files.pythonhosted.org/packages/52/a9/46b362fd6aeba8c2381750c39a8f7ab2d3e289d947aa2b08aa67f576eccb/vtracer-1.0.0-cp38-abi3-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:2915f83f8ea3458cf7ac8b87ee0297d90b511d8ef9d73495d49d0141c5215089", size = 1179946, upload-time = "2026-11-30T00:19:54.221Z" },
-    { url = "https://files.pythonhosted.org/packages/76/0f/0d9d0244c42a1b619c81e2f27468eac567e6bc8c23ae409fa8ffa8938b96/vtracer-1.0.0-cp38-abi3-manylinux2014_ppc64le.manylinux_2_17_ppc64le.whl", hash = "sha256:575ffc078bb7cc159aaddce0c8f42094ffc6a1be199b9aae6b46d52e3b3a4513", size = 1636133, upload-time = "2026-11-30T00:19:55.347Z" },
-    { url = "https://files.pythonhosted.org/packages/8d/74/e3ed51c974790dc7a6f1c9e74013cea3b2520237d1003dc161cb2058b6b9/vtracer-1.0.0-cp38-abi3-manylinux2014_s390x.manylinux_2_17_s390x.whl", hash = "sha256:eb5dbbdb4945e0ec55f828f1c0eaa1b5d8c79b2673e5016bccc9888706494771", size = 1241310, upload-time = "2026-11-30T00:19:56.841Z" },
-    { url = "https://files.pythonhosted.org/packages/5e/e1/56888e86a6f4bb5fddae4f9537fba5588d00710e35667f46241613773c6a/vtracer-1.0.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:4f7bef8c056d55e1ea817d16f96172eb6b2e11829cede04ecdd9bbcb6081a770", size = 1228593, upload-time = "2026-11-30T00:19:57.991Z" },
-    { url = "https://files.pythonhosted.org/packages/9c/33/885d5c180816f69dbf6b4be4ad27d4de2419814b42cf2559c39edb43d3b2/vtracer-1.0.0-cp38-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:e797e4e0eec8423fb745b918148b941055526922945089ff15ca16322d18c69b", size = 1367475, upload-time = "2026-11-30T00:19:59.352Z" },
-    { url = "https://files.pythonhosted.org/packages/9a/08/19bf752cce74dc6cd542936c97a2b14d72a86f554dc7bd3908ce413ec504/vtracer-1.0.0-cp38-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:aef43b51b15a8e1bff334fc45b4946a40417e930d9002972992db97392d11e27", size = 1454965, upload-time = "2026-11-30T00:20:00.361Z" },
-    { url = "https://files.pythonhosted.org/packages/26/93/6c7a77e2472b1527f36d8f43794a5502aa3f07bc62916b00e1f478e5120a/vtracer-1.0.0-cp38-abi3-musllinux_1_2_i686.whl", hash = "sha256:21fffa93124f420285ff1093719251f241e891fc7bcd1a4ea78604745c29012d", size = 1478398, upload-time = "2026-11-30T00:20:01.633Z" },
-    { url = "https://files.pythonhosted.org/packages/75/85/67bd8c8f4a09442fe8534902f6079e371823d05f7c1a66c437db2c6fba44/vtracer-1.0.0-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:c74f908e3c2a8581299ac913d9020aa8f7d9886a0cc922b401135ef7b8c5f8ff", size = 1424220, upload-time = "2026-11-30T00:20:03.213Z" },
-    { url = "https://files.pythonhosted.org/packages/1e/3c/98a30f42c4168e49dfdacbc1a85bf7ce2920f997927ea3cb2eb2d7b6916f/vtracer-1.0.0-cp38-abi3-win32.whl", hash = "sha256:17c164d43c00a1cc1258a0fbf60aa76b1318ea4cb11be2c1d81746620fb216c3", size = 960365, upload-time = "2026-11-30T00:20:04.285Z" },
-    { url = "https://files.pythonhosted.org/packages/13/50/c622756b3545693bba2d7a06c9c6db473a3c5d2ac4b44d7d18c6f33b0707/vtracer-1.0.0-cp38-abi3-win_amd64.whl", hash = "sha256:50b018932505266d6e16dc1b547ace3eddb0aded11f63ae72bac2e210b4308e7", size = 985345, upload-time = "2026-11-30T00:20:05.507Z" },
-    { url = "https://files.pythonhosted.org/packages/a6/98/31bae5311569cacd9a241b33fd92a15d99dafb97b39f87e6951f19488240/vtracer-1.0.0-cp38-abi3-win_arm64.whl", hash = "sha256:ab1fe0463b3976de345fb38c7dfca440c7477f1e54620f7298dc5f511accef33", size = 932006, upload-time = "2026-11-30T00:20:06.447Z" },
 ]
 
 [[package]]

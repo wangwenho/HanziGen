@@ -1,8 +1,21 @@
 # Every setting, with its default value. One file per font, used by all steps.
 #
-#   cp configs/template.yaml configs/my-font.yaml
-#   uv run hanzigen fetch    (once, downloads the reference font)
-#   uv run hanzigen analyze --config configs/my-font.yaml
+#   uv run hanzigen init data/fonts/my-font   (writes configs/my-font.yaml)
+#   uv run hanzigen run --config configs/my-font.yaml
+#
+# `run` downloads the reference font if needed, then runs these steps. Each can
+# also be run by itself with the same --config:
+#
+#   uv run hanzigen analyze       what the font is missing (not part of `run`)
+#   uv run hanzigen train-vqvae   stage 1 (uses `data` and `vqvae`)
+#   uv run hanzigen train-ldm     stage 2 (uses `data` and `ldm`)
+#   uv run hanzigen generate      draw the missing glyphs (uses `inference`)
+#   uv run hanzigen vectorize     turn them into outlines (uses `vectorize`)
+#   uv run hanzigen package       write the new font (uses `package`)
+#   uv run hanzigen evaluate      score the model on the validation glyphs
+#                                 (uses `evaluate`, not part of `run`)
+#
+# Results are in outputs/<name>/; the font is in outputs/<name>/fonts/.
 #
 # Only `name` and `font.target` must be changed. A line you delete falls back to
 # its default.
@@ -10,7 +23,7 @@
 # Training that stops early continues when you run the same command again. A
 # finished stage is skipped. To train it differently, use another `name`.
 
-# Required. Results are saved to outputs/<name>/.
+# Required. Names the output folder.
 name: my-font
 
 font:
@@ -56,6 +69,8 @@ vqvae:
   precision: bf16-mixed
   # Processes that prepare images while the GPU trains.
   num_workers: 4
+  # Save a grid of sample glyphs every this many epochs.
+  sample_every: 5
   # Fixes the initial weights, the order of the data and the noise.
   seed: 2027
 
@@ -65,12 +80,16 @@ ldm:
   batch_size: 16
   epochs: 200
   lr: 3.0e-4
+  # Compute LPIPS on the validation glyphs every this many epochs; the best of
+  # these is kept. About a minute each on an RTX 3090.
+  score_every: 10
   # Moving averages of the U-Net weights, for example [0.999, 0.9999]. Each is
   # drawn and scored next to the raw weights, and the best is saved as
   # model_ema<decay>. Empty: none.
   ema_decays: []
   precision: bf16-mixed
   num_workers: 4
+  sample_every: 5
   seed: 2027
 
 # Drawing the missing characters.
@@ -96,3 +115,38 @@ inference:
   # More steps are slower and may look better.
   sample_steps: 50
   seed: 2027
+
+# Tracing the drawn glyphs into outlines. Lengths are in pixels of the image.
+vectorize:
+  # Grey level (1-255) below which a pixel is ink. Higher makes strokes bolder.
+  threshold: 128
+  # Drop specks smaller than this across.
+  speck_size: 4
+  # Turns of at least this many degrees stay sharp corners.
+  corner_angle: 30
+  # Largest distance of an outline from the edge in the image. Larger gives
+  # smoother, simpler outlines; smaller follows the image more closely.
+  tolerance: 0.25
+  # Shortest stretch taken to be a straight line.
+  min_line: 12
+  # Processes that trace in parallel.
+  num_workers: 8
+
+# Writing the new font.
+package:
+  # Family name of the new font. Empty: the original name followed by HanziGen.
+  # Choose another name if the license of the font reserves the original one.
+  family_name: ""
+  # Largest distance, in font units, between a traced curve and the TrueType one.
+  curve_error: 1.0
+
+# Scoring the model (`evaluate`; not needed to make a font).
+evaluate:
+  # Which glyphs to score, each reported on its own: train, val.
+  splits: [train, val]
+  batch_size: 16
+  sample_steps: 50
+  # 0 is the noise training scores with.
+  seed: 0
+  # Glyphs of the highest LPIPS shown in worst.png.
+  worst: 16
