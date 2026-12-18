@@ -26,22 +26,36 @@ class Command:
 
 
 COMMANDS = {
-    "init": Command("Create a YAML config for a target font"),
+    "init": Command(
+        "Create a YAML config for a target font", commands.init, needs_config=False
+    ),
     "fetch": Command(
         "Download the Jigmo reference font", commands.fetch, needs_config=False
     ),
     "analyze": Command("Find the characters the font is missing", commands.analyze),
-    "train-vqvae": Command("Train the VQ-VAE (stage 1)"),
-    "train-ldm": Command("Train the latent diffusion model (stage 2)"),
-    "evaluate": Command("Generate validation glyphs and compute metrics"),
-    "generate": Command("Generate the missing glyphs"),
-    "vectorize": Command("Convert PNG glyphs to SVG"),
-    "package": Command("Merge the new glyphs into the target font"),
-    "run": Command("Run every step in order"),
+    "train-vqvae": Command("Train the VQ-VAE (stage 1)", commands.train_vqvae),
+    "train-ldm": Command(
+        "Train the latent diffusion model (stage 2)", commands.train_ldm
+    ),
+    "evaluate": Command(
+        "Generate validation glyphs and compute metrics", commands.evaluate
+    ),
+    "generate": Command("Generate the missing glyphs", commands.generate),
+    "vectorize": Command("Convert PNG glyphs to SVG", commands.vectorize),
+    "package": Command("Merge the new glyphs into the target font", commands.package),
+    "run": Command("Run every step in order", commands.run),
 }
 
 
-def parse_args(argv: Sequence[str] | None = None) -> tuple[str, Config | None]:
+@dataclass(frozen=True)
+class InitArgs:
+    font: Path
+    name: str | None
+
+
+def parse_args(
+    argv: Sequence[str] | None = None,
+) -> tuple[str, Config | InitArgs | None]:
     """Return the command and its config. Exits with a message if either is invalid."""
     # argparse reads the command and --config; the other flags are left for tyro.
     parser = argparse.ArgumentParser(prog="hanzigen", allow_abbrev=False)
@@ -57,11 +71,16 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[str, Config | None]:
         )
         if command.needs_config:
             subparser.add_argument("--config", type=Path)
+        if name == "init":
+            subparser.add_argument("font", type=Path, help="font file or folder")
+            subparser.add_argument("--name", help="name of the config and output")
     args, flags = parser.parse_known_args(argv)
 
     if not COMMANDS[args.command].needs_config:
         if flags:
             parser.error(f"unrecognized arguments: {' '.join(flags)}")
+        if args.command == "init":
+            return args.command, InitArgs(args.font, args.name)
         return args.command, None
 
     try:
@@ -82,12 +101,17 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[str, Config | None]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     name, config = parse_args(argv)
-    run = COMMANDS[name].run
-    if run is None:
+    action = COMMANDS[name].run
+    if action is None:
         print(f"{name} is not implemented yet", file=sys.stderr)
         return 1
     try:
-        run() if config is None else run(config)
+        if isinstance(config, InitArgs):
+            action(config.font, config.name)
+        elif config is None:
+            action()
+        else:
+            action(config)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

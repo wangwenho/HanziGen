@@ -47,7 +47,7 @@ class CharsetCoverage:
     missing: list[int]
 
     @classmethod
-    def of(cls, name: str, codepoints: list[int], has: set[int]) -> "CharsetCoverage":
+    def of(cls, name: str, codepoints: list[int], has: set[int]) -> CharsetCoverage:
         return cls(
             name=name,
             covered=[c for c in codepoints if c in has],
@@ -76,7 +76,7 @@ class FontCoverage:
     charsets: list[CharsetCoverage]
 
     @classmethod
-    def of(cls, has: set[int]) -> "FontCoverage":
+    def of(cls, has: set[int]) -> FontCoverage:
         """`has` holds the Han ideographs of the font."""
         return cls(
             han=len(has),

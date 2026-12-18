@@ -15,6 +15,14 @@ class GlyphPair(TypedDict):
     codepoint: int
 
 
+class GlyphBatch(TypedDict):
+    """What a DataLoader makes out of several `GlyphPair`s."""
+
+    target: torch.Tensor
+    reference: torch.Tensor
+    codepoint: torch.Tensor
+
+
 def render_tensor(renderer: GlyphRenderer, codepoint: int) -> torch.Tensor:
     """A [1, H, W] image in [-1, 1]: white background (1), black ink (-1)."""
     coverage = renderer.render(codepoint)

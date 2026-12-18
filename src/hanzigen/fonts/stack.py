@@ -55,7 +55,7 @@ class _Face:
     metrics: Metrics
 
     @classmethod
-    def open(cls, path: Path) -> "_Face":
+    def open(cls, path: Path) -> _Face:
         font = TTFont(path, fontNumber=0)
         return cls(
             cmap=font.getBestCmap() or {},
