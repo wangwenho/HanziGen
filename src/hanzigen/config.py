@@ -236,6 +236,10 @@ class EvaluateConfig(Section):
     seed: int = 0
     """Fixes the noise each glyph starts from. 0 is the noise the scores of the
     training start from, so the scores agree."""
+    fid_features: Literal[64, 192, 768, 2048] = 2048
+    """Size of the Inception features of the FID. 2048 is the usual FID, which
+    needs thousands of glyphs; with fewer, a smaller size is steadier. Compare
+    FIDs only when this and the glyphs are the same."""
 
 
 class PackageConfig(Section):

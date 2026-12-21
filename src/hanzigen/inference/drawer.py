@@ -24,7 +24,11 @@ def load_drawer(
     hardware.select_gpu(config.hardware)
     device = hardware.device()
     vqvae = load_vqvae(vqvae_stage.model).to(device).eval()
-    unet = UNet2DModel.from_pretrained(unet_stage.model).to(device).eval()
+    unet = (
+        UNet2DModel.from_pretrained(unet_stage.model, low_cpu_mem_usage=False)
+        .to(device)
+        .eval()
+    )
     scheduler = cast(
         "DDIMScheduler", DDIMScheduler.from_pretrained(paths.scheduler_dir)
     )

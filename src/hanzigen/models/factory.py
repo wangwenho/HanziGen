@@ -17,7 +17,8 @@ def build_vqvae(architecture: str, commitment_cost: float) -> VQModel:
 
 
 def load_vqvae(directory: Path) -> VQModel:
-    model = VQModel.from_pretrained(directory)
+    # Without `accelerate`, diffusers warns that it loads the slow way: say so.
+    model = VQModel.from_pretrained(directory, low_cpu_mem_usage=False)
     # The commitment cost only weighs a training loss, and is not saved.
     return _fix_quantizer(model, model.quantize.beta)
 

@@ -8,7 +8,7 @@ import pytest
 import torch
 import yaml
 from conftest import MakeFont
-from fakes import FakeLpips
+from fakes import FakeFid, FakeLpips
 from test_training import CHARACTERS, config, run  # noqa: F401  (fixture)
 from torchmetrics.functional.image import (
     peak_signal_noise_ratio,
@@ -114,23 +114,29 @@ def test_generating_needs_a_trained_model(
 
 
 def test_the_validation_glyphs_are_scored(
-    trained: Path, monkeypatch: pytest.MonkeyPatch
+    trained: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    FakeLpips.built = 0
+    FakeLpips.built = FakeFid.built = 0
     monkeypatch.setattr(metrics, "LearnedPerceptualImagePatchSimilarity", FakeLpips)
+    monkeypatch.setattr(metrics, "FrechetInceptionDistance", FakeFid)
 
     assert run("evaluate", trained, "--evaluate.sample-steps", "2") == 0
+    assert "fewer glyphs than the 2048 features" in capsys.readouterr().out
 
     output = Path("outputs/demo/eval")
     report = json.loads((output / "metrics.json").read_text())
     for split in ("train", "val"):
         glyphs = Path(f"outputs/demo/splits/{split}.txt").read_text("utf-8").split()
         assert report[split]["glyphs"] == len(glyphs)
-        assert set(report[split]["mean"]) == {"lpips", "psnr", "ssim"}
+        assert set(report[split]["scores"]) == {"lpips", "psnr", "ssim", "fid"}
+        assert report[split]["scores"]["fid"] > 0
         for folder in ("gen", "gt"):
             assert len(list((output / split / folder).iterdir())) == len(glyphs)
     assert not list(output.rglob("worst.png"))
-    assert FakeLpips.built == 1  # not once per batch, as the functional form is
+    # Each is made once, not once per batch or split.
+    assert FakeLpips.built == FakeFid.built == 1
 
 
 def test_the_metrics_of_a_batch_are_those_of_each_glyph_alone() -> None:

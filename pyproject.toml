@@ -9,7 +9,7 @@ requires-python = ">=3.14"
 dependencies = [
     "diffusers>=0.43.0",
     "lightning>=2.6.6",
-    "torchmetrics>=1.9.0",
+    "torchmetrics[image]>=1.9.0",  # the image extra brings torch-fidelity, which FID needs
     "mlflow>=3.18.1",
     "fonttools>=4.69.1",
     "freetype-py>=2.5.1",  # for fontTools.pens.freetypePen, which renders glyphs
