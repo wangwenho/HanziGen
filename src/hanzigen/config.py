@@ -68,12 +68,14 @@ class HardwareConfig(Section):
     them at once and every `batch_size` is the total, split evenly between them,
     so the result does not depend on how many there are. Every other step uses
     the first one."""
-    save_memory: bool = True
-    """Stage 1 recomputes activations in the backward pass: about 60% less GPU
-    memory (2.4 GB instead of 5.9 GB at batch 8), for about 30% more time. Turn it
-    off if your GPU has memory to spare."""
-    compile: bool = False
-    """true compiles the U-Net of stage 2 with torch.compile."""
+    save_memory: bool = False
+    """true makes stage 1 recompute activations in the backward pass: about 60%
+    less GPU memory (2.4 GB instead of 5.9 GB at batch 8), for about 30% more time.
+    Turn it on if you run out of GPU memory."""
+    compile: bool = True
+    """Compile the U-Net of stage 2 with torch.compile: steps about 25% faster
+    after half a minute of compiling at the start. It needs a C/C++ compiler on
+    the machine; turn it off if that is a problem."""
     num_workers: NonNegativeInt = 4
     """Processes that render glyphs while the GPU trains, and that trace outlines
     in `vectorize`. Each GPU gets this many."""

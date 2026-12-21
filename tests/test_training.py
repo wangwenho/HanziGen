@@ -16,6 +16,7 @@ from hanzigen.dataset.datamodule import GlyphDataModule
 from hanzigen.dataset.split import load_or_create_splits
 from hanzigen.models.factory import load_vqvae
 from hanzigen.paths import RunPaths
+from hanzigen.training import vqvae as vqvae_module
 from hanzigen.training.vqvae import VQVAEModule
 
 CHARACTERS = [ord(c) for c in "一二三四五六七八九十"]
@@ -55,7 +56,7 @@ def config(
             "reference": str(make_font(glyphs, name="reference")),
         },
         "data": {"img_size": 32},
-        "hardware": {"num_workers": 0},
+        "hardware": {"num_workers": 0, "compile": False},  # no compiling in tests
         "vqvae": {"architecture": "vqvae.json", **stage},
         "ldm": {"architecture": "unet.json", "sample_steps": 2, **stage},
     }
@@ -166,6 +167,21 @@ def test_a_gpu_that_is_not_there_is_refused(
 
     assert run("train-vqvae", config, "--hardware.gpus", "0", "3") == 1
     assert "there are 1 GPUs" in capsys.readouterr().err
+
+
+def test_stage_one_saves_memory_only_when_asked(
+    config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[bool] = []
+    monkeypatch.setattr(
+        vqvae_module, "save_memory_in_training", lambda model: asked.append(True)
+    )
+
+    assert run("train-vqvae", config) == 0
+    assert asked == []
+
+    assert run("train-vqvae", config, "--name", "other", "--hardware.save-memory") == 0
+    assert asked == [True]
 
 
 def test_the_unet_is_compiled_by_the_training_itself(

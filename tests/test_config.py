@@ -92,6 +92,8 @@ def test_minimal_yaml_uses_defaults(tmp_path: Path) -> None:
     assert config.ldm.batch_size == 16
     assert config.generate.batch_size == 16
     assert config.hardware.num_workers == 4
+    assert config.hardware.compile is True  # the U-Net is compiled
+    assert config.hardware.save_memory is False  # and stage 1 keeps its activations
 
 
 def test_partial_section_keeps_its_own_defaults(tmp_path: Path) -> None:
