@@ -1,7 +1,8 @@
 import lightning as L
+from lightning.pytorch.accelerators import CUDAAccelerator
 from torch.utils.data import DataLoader, default_collate
 
-from hanzigen.data.dataset import GlyphBatch, GlyphPair, GlyphPairDataset
+from hanzigen.dataset.pairs import GlyphBatch, GlyphPair, GlyphPairDataset
 
 
 class GlyphDataModule(L.LightningDataModule):
@@ -28,6 +29,10 @@ class GlyphDataModule(L.LightningDataModule):
         """The same few validation glyphs every time, to compare across epochs."""
         return default_collate([self.val[i] for i in range(min(count, len(self.val)))])
 
+    def _trains_on_cuda(self) -> bool:
+        trainer = getattr(self, "trainer", None)
+        return trainer is not None and isinstance(trainer.accelerator, CUDAAccelerator)
+
     def _loader(
         self, dataset: GlyphPairDataset, shuffle: bool
     ) -> DataLoader[GlyphPair]:
@@ -37,5 +42,7 @@ class GlyphDataModule(L.LightningDataModule):
             shuffle=shuffle,
             num_workers=self.num_workers,
             persistent_workers=self.num_workers > 0,
-            pin_memory=True,
+            # Only a GPU reads pinned memory; a process that trains on the CPU
+            # must not start CUDA.
+            pin_memory=self._trains_on_cuda(),
         )

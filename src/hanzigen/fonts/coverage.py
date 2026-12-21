@@ -128,6 +128,29 @@ class CoverageReport:
         )
 
 
+@dataclass(frozen=True)
+class GenerationPlan:
+    """What `generate` would draw for a charset, estimated from the cmaps."""
+
+    wanted: int
+    """Characters in the charset."""
+    missing: int
+    """Of those, the characters the target font lacks."""
+    drawable: int
+    """Of the missing ones, those the reference font has a glyph for."""
+
+
+def plan_generation(
+    codepoints: list[int], target: FontStack, reference: FontStack
+) -> GenerationPlan:
+    """Like `generate`, but trusts the cmap of the reference font instead of
+    reading its outlines, which is slow for the whole of Unihan."""
+    has = reference.codepoints()
+    missing = [c for c in codepoints if target.glyph(c) is None]
+    drawable = [c for c in missing if c in has or canonical(c) in has]
+    return GenerationPlan(len(codepoints), len(missing), len(drawable))
+
+
 def analyze_coverage(target: FontStack, reference: FontStack) -> CoverageReport:
     drawable = drawable_han(target)
     return CoverageReport(

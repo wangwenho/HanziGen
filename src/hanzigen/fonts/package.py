@@ -27,13 +27,14 @@ from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
 from hanzigen.charsets.registry import han_codepoints
 from hanzigen.config import Config
+from hanzigen.files import remove_unfinished, written_whole
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
-from hanzigen.inference.generate import check_model
 from hanzigen.paths import RunPaths
+from hanzigen.training.record import check_model
 
-MAX_GLYPHS = 65535
-SUFFIX = "HanziGen"
+MAX_GLYPHS = 65535  # the most glyphs a TrueType font can hold
+FAMILY_SUFFIX = "HanziGen"  # after the family name of the target font
 # Tables with one entry per glyph that are only speed hints, and the signature.
 _DROPPED = ("DSIG", "hdmx", "LTSH", "VDMX")
 
@@ -63,12 +64,10 @@ def package(config: Config) -> None:
     paths = RunPaths(config.name)
     outlines = {
         int(svg.stem.removeprefix("U+"), base=16): svg
-        for svg in sorted((paths.glyphs_dir / "svg").glob("U+*.svg"))
+        for svg in sorted(paths.svg_dir.glob("U+*.svg"))
     }
     if not outlines:
-        raise FileNotFoundError(
-            f"no outlines in {paths.glyphs_dir / 'svg'}. Run vectorize first."
-        )
+        raise FileNotFoundError(f"no outlines in {paths.svg_dir}. Run vectorize first.")
     fonts = FontStack(config.font.target)
     base = packageable_font(fonts)
     with TTFont(base) as font:
@@ -84,10 +83,11 @@ def package(config: Config) -> None:
     volumes = _split(sorted(new), MAX_GLYPHS - glyph_count, MAX_GLYPHS - 1)
     output = paths.fonts_dir
     output.mkdir(parents=True, exist_ok=True)
+    remove_unfinished(output)
     written, empty = [], []
     for index, codepoints in enumerate(volumes, start=1):
         number = "" if index == 1 else f"-{index}"
-        path = output / f"{base.stem}-{SUFFIX}{number}{base.suffix}"
+        path = output / f"{base.stem}-{FAMILY_SUFFIX}{number}{base.suffix}"
         font = TTFont(base)
         if index > 1:
             _keep_only_notdef(font)
@@ -100,9 +100,8 @@ def package(config: Config) -> None:
             config.package.curve_error,
         )
         _rename(font, config.package.family_name.strip(), index)
-        partial = path.with_suffix(".part")
-        font.save(partial)
-        partial.replace(path)
+        with written_whole(path) as partial:
+            font.save(partial)
         written.append(path)
         print(f"{path}: {len(codepoints):,} characters added")
 
@@ -111,7 +110,7 @@ def package(config: Config) -> None:
     if empty:
         examples = "".join(chr(c) for c in empty[:10])
         print(f"Warning: {len(empty):,} glyphs have no outline ({examples})")
-    stale = sorted(set(output.glob(f"{base.stem}-{SUFFIX}*")) - set(written))
+    stale = sorted(set(output.glob(f"{base.stem}-{FAMILY_SUFFIX}*")) - set(written))
     if stale:
         names = ", ".join(path.name for path in stale)
         print(f"Warning: from an earlier run, not updated: {names}")
@@ -262,10 +261,10 @@ def _rename(font: TTFont, family: str, volume: int) -> None:
     volume is a family too. `family` replaces the original name if given."""
     names = font["name"]
     number = "" if volume == 1 else f" {volume}"
-    label = f"{SUFFIX}{number}"
+    label = f"{FAMILY_SUFFIX}{number}"
     full = f"{family}{number}"
     # PostScript names are printable ASCII without spaces or brackets.
-    postscript = re.sub(r"[^A-Za-z0-9-]", "", full) or f"{SUFFIX}{volume}"
+    postscript = re.sub(r"[^A-Za-z0-9-]", "", full) or f"{FAMILY_SUFFIX}{volume}"
     for record in list(names.names):
         if record.nameID not in (1, 3, 4, 6, 16, 18, 21):
             continue

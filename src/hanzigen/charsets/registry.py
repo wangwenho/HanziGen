@@ -1,14 +1,14 @@
 """Character set presets and code point helpers.
 
 Presets form a tree such as `jp` > `jp/jis` > `jp/jis/l1`. Every leaf is a file
-in `data/`; every other node stands for all the leaves below it.
+in `lists/`; every other node stands for all the leaves below it.
 """
 
 import unicodedata
 from functools import cache
 from pathlib import Path
 
-DATA_DIR = Path(__file__).parent / "data"
+LISTS_DIR = Path(__file__).parent / "lists"
 
 # group -> standard -> files, in the order they are listed to the user
 TREE = {
@@ -78,7 +78,7 @@ def read_charset(path: Path) -> list[int]:
 
 @cache
 def _read_preset_file(name: str) -> frozenset[int]:
-    return frozenset(read_charset(DATA_DIR / f"{name}.txt"))
+    return frozenset(read_charset(LISTS_DIR / f"{name}.txt"))
 
 
 def load_charset(*charsets: str | Path) -> list[int]:

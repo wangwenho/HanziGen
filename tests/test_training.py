@@ -8,13 +8,14 @@ import pytest
 import torch
 import yaml
 from conftest import MakeFont
-from diffusers.models.unets.unet_2d import UNet2DModel
+from fakes import FakeLpips
 
+from hanzigen import metrics
 from hanzigen.cli import main
+from hanzigen.dataset.datamodule import GlyphDataModule
+from hanzigen.dataset.split import load_or_create_splits
 from hanzigen.models.factory import load_vqvae
-from hanzigen.training import ldm
-from hanzigen.training import run as run_module
-from hanzigen.training.splits import load_or_create_splits
+from hanzigen.paths import RunPaths
 from hanzigen.training.vqvae import VQVAEModule
 
 CHARACTERS = [ord(c) for c in "一二三四五六七八九十"]
@@ -46,7 +47,7 @@ def config(
     glyphs = {c: (100 + 20 * i, 0, 900, 800) for i, c in enumerate(CHARACTERS)}
     (tmp_path / "vqvae.json").write_text(json.dumps(TINY_VQVAE))
     (tmp_path / "unet.json").write_text(json.dumps(TINY_UNET))
-    stage = {"batch_size": 4, "epochs": 1, "precision": "32-true", "num_workers": 0}
+    stage = {"batch_size": 4, "epochs": 1, "precision": "32-true"}
     settings = {
         "name": "demo",
         "font": {
@@ -54,15 +55,15 @@ def config(
             "reference": str(make_font(glyphs, name="reference")),
         },
         "data": {"img_size": 32},
+        "hardware": {"num_workers": 0},
         "vqvae": {"architecture": "vqvae.json", **stage},
-        "ldm": {"architecture": "unet.json", **stage},
+        "ldm": {"architecture": "unet.json", "sample_steps": 2, **stage},
     }
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(settings))
     monkeypatch.chdir(tmp_path)
     # The real metric downloads a pretrained network.
-    monkeypatch.setattr(ldm, "perceptual_distance", lambda a, b: (a - b).abs().mean())
-    monkeypatch.setattr(ldm, "SAMPLE_STEPS", 2)
+    monkeypatch.setattr(metrics, "LearnedPerceptualImagePatchSimilarity", FakeLpips)
     return path
 
 
@@ -78,14 +79,32 @@ def test_both_stages(config: Path) -> None:
     assert len((output / "splits" / "val.txt").read_text().split()) == 2
     for stage in ("vqvae", "ldm"):
         assert (output / "train" / stage / "last.ckpt").is_file()
-        assert (output / "train" / stage / "training.yaml").is_file()
+        assert (output / "train" / stage / "training.json").is_file()
         assert (output / "train" / stage / "samples" / "epoch_0001.png").is_file()
     model = output / "model"
     for name in ("vqvae", "unet"):
         assert (model / name / "config.json").is_file()
-        assert (model / name / "training.yaml").is_file()
+        assert (model / name / "training.json").is_file()
     assert (model / "scheduler" / "scheduler_config.json").is_file()
     assert json.loads((model / "vqvae" / "latent.json").read_text())["scale"] > 0
+
+
+def test_samples_show_as_many_glyphs_as_a_batch(
+    config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counts: list[int] = []
+    preview = GlyphDataModule.preview
+
+    def spy(self: GlyphDataModule, count: int):
+        counts.append(count)
+        return preview(self, count)
+
+    monkeypatch.setattr(GlyphDataModule, "preview", spy)
+
+    assert run("train-vqvae", config) == 0
+    assert run("train-ldm", config, "--ldm.batch-size", "3") == 0
+
+    assert counts == [4, 3]
 
 
 def test_interrupted_training_continues_by_itself(
@@ -98,7 +117,7 @@ def test_interrupted_training_continues_by_itself(
     with monkeypatch.context() as patch:
         patch.setattr(VQVAEModule, "on_train_epoch_start", interrupt)
         assert run("train-vqvae", config, "--vqvae.epochs", "2") == 1
-    assert not Path("outputs/demo/model/vqvae/training.yaml").exists()
+    assert not Path("outputs/demo/model/vqvae/training.json").exists()
 
     assert run("train-vqvae", config, "--vqvae.epochs", "2", "--vqvae.lr", "1") == 1
     assert "vqvae.lr is 1.0" in capsys.readouterr().err
@@ -116,7 +135,7 @@ def test_a_trained_model_is_skipped_and_never_overwritten(
     weights = Path("outputs/demo/model/vqvae/diffusion_pytorch_model.safetensors")
     before = weights.read_bytes()
 
-    assert run("train-vqvae", config, "--vqvae.num-workers", "1") == 0
+    assert run("train-vqvae", config, "--hardware.num-workers", "1") == 0
     assert "already trained" in capsys.readouterr().out
 
     assert run("train-vqvae", config, "--vqvae.epochs", "2") == 1
@@ -145,8 +164,22 @@ def test_a_gpu_that_is_not_there_is_refused(
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
 
-    assert run("train-vqvae", config, "--hardware.gpu", "3") == 1
+    assert run("train-vqvae", config, "--hardware.gpus", "0", "3") == 1
     assert "there are 1 GPUs" in capsys.readouterr().err
+
+
+def test_the_unet_is_compiled_by_the_training_itself(
+    config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compiled: list[str] = []
+    monkeypatch.setattr(
+        torch.nn.Module, "compile", lambda self: compiled.append(type(self).__name__)
+    )
+
+    assert run("train-vqvae", config) == 0
+    assert run("train-ldm", config, "--hardware.compile") == 0
+
+    assert compiled == ["UNet2DModel"]
 
 
 def test_ldm_needs_the_vqvae_first(
@@ -176,10 +209,14 @@ def test_divergence_stops_training(
 
 
 def test_a_hand_written_split_is_respected(tmp_path: Path) -> None:
-    (tmp_path / "train.txt").write_text("一\n二\n", encoding="utf-8")
-    (tmp_path / "val.txt").write_text("三\n", encoding="utf-8")
+    splits = tmp_path / "demo" / "splits"
+    splits.mkdir(parents=True)
+    (splits / "train.txt").write_text("一\n二\n", encoding="utf-8")
+    (splits / "val.txt").write_text("三\n", encoding="utf-8")
 
-    split = load_or_create_splits(tmp_path, CHARACTERS, (0.5, 0.5), seed=9)
+    split = load_or_create_splits(
+        RunPaths("demo", tmp_path), CHARACTERS, (0.5, 0.5), seed=9
+    )
 
     assert split == ([ord("一"), ord("二")], [ord("三")])
 
@@ -206,7 +243,7 @@ def test_a_deleted_model_is_saved_again(
     shutil.rmtree(model)
 
     assert run("train-vqvae", config, "--vqvae.epochs", epochs) == 0
-    assert (model / "training.yaml").is_file()
+    assert (model / "training.json").is_file()
     if epochs == "1":
         assert "weights of the last epoch" in capsys.readouterr().out
         after = load_vqvae(model).state_dict()
@@ -225,10 +262,10 @@ def test_a_replaced_font_file_is_noticed(
 
 def test_a_setting_missing_from_an_old_record_is_not_compared(config: Path) -> None:
     assert run("train-vqvae", config) == 0
-    path = Path("outputs/demo/model/vqvae/training.yaml")
-    record = yaml.safe_load(path.read_text("utf-8"))
+    path = Path("outputs/demo/model/vqvae/training.json")
+    record = json.loads(path.read_text("utf-8"))
     del record["vqvae"]["precision"], record["font_files"]
-    path.write_text(yaml.safe_dump(record))
+    path.write_text(json.dumps(record))
 
     assert run("train-vqvae", config) == 0
 
@@ -238,27 +275,38 @@ def test_every_validation_glyph_is_scored(
 ) -> None:
     scored: list[int] = []
 
-    def distance(generated: torch.Tensor, truth: torch.Tensor) -> torch.Tensor:
-        scored.append(len(truth))
-        return (generated - truth).abs().mean()
+    class Spy(FakeLpips):
+        def update(self, a: torch.Tensor, b: torch.Tensor) -> None:
+            scored.append(len(a))
+            super().update(a, b)
 
-    monkeypatch.setattr(ldm, "perceptual_distance", distance)
-    monkeypatch.setattr(run_module, "EVAL_BATCH", 1)
+    monkeypatch.setattr(metrics, "LearnedPerceptualImagePatchSimilarity", Spy)
     assert run("train-vqvae", config) == 0
-    assert run("train-ldm", config) == 0
+    assert run("train-ldm", config, "--ldm.score-batch-size", "1") == 0
 
     validation = Path("outputs/demo/splits/val.txt").read_text("utf-8").split()
     assert scored == [1] * len(validation)
 
 
 def test_existing_split_is_kept(tmp_path: Path) -> None:
-    first = load_or_create_splits(tmp_path, CHARACTERS, (0.8, 0.2), seed=1)
+    first = load_or_create_splits(
+        RunPaths("demo", tmp_path), CHARACTERS, (0.8, 0.2), seed=1
+    )
 
-    assert load_or_create_splits(tmp_path, CHARACTERS, (0.8, 0.2), seed=1) == first
+    assert (
+        load_or_create_splits(
+            RunPaths("demo", tmp_path), CHARACTERS, (0.8, 0.2), seed=1
+        )
+        == first
+    )
     with pytest.raises(ValueError, match="other settings"):
-        load_or_create_splits(tmp_path, CHARACTERS, (0.8, 0.2), seed=2)
+        load_or_create_splits(
+            RunPaths("demo", tmp_path), CHARACTERS, (0.8, 0.2), seed=2
+        )
     with pytest.raises(ValueError, match="Delete the folder"):
-        load_or_create_splits(tmp_path, CHARACTERS[:3], (0.8, 0.2), seed=1)
+        load_or_create_splits(
+            RunPaths("demo", tmp_path), CHARACTERS[:3], (0.8, 0.2), seed=1
+        )
 
 
 def test_the_seed_fixes_the_trained_weights(config: Path) -> None:
@@ -275,44 +323,3 @@ def test_the_seed_fixes_the_trained_weights(config: Path) -> None:
     # Parallel floating point sums are not bit-for-bit repeatable, so allow a
     # small difference between the two runs with the same seed.
     assert distance(first, same) < distance(first, other) / 5
-
-
-def test_moving_averages_are_saved_next_to_the_best_model(config: Path) -> None:
-    assert run("train-vqvae", config) == 0
-    assert run("train-ldm", config, "--ldm.ema-decays", "0.5", "0.9") == 0
-
-    model = Path("outputs/demo/model")
-    for name in ("unet", "unet_ema0.5", "unet_ema0.9"):
-        assert (model / name / "config.json").is_file()
-    raw = UNet2DModel.from_pretrained(model / "unet")
-    averaged = UNet2DModel.from_pretrained(model / "unet_ema0.5")
-    gap = max(
-        (a - b).abs().max().item()
-        for a, b in zip(raw.parameters(), averaged.parameters(), strict=True)
-    )
-    assert gap > 0  # an average of the training path is not the last weights
-
-
-def test_no_average_by_default(config: Path) -> None:
-    assert run("train-vqvae", config) == 0
-    assert run("train-ldm", config) == 0
-
-    assert [p.name for p in Path("outputs/demo/model").glob("unet_ema*")] == []
-
-
-def test_lpips_in_chunks_is_the_mean_over_all_glyphs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def distance(a: torch.Tensor, b: torch.Tensor, net_type: str) -> torch.Tensor:
-        return (a - b).abs().mean()
-
-    monkeypatch.setattr(ldm, "learned_perceptual_image_patch_similarity", distance)
-    monkeypatch.setattr(ldm, "LPIPS_CHUNK", 16)
-    generator = torch.Generator().manual_seed(0)
-    images = torch.rand(40, 1, 8, 8, generator=generator) * 2 - 1
-    truth = torch.rand(40, 1, 8, 8, generator=generator) * 2 - 1
-
-    chunked = ldm.perceptual_distance(images, truth)
-
-    expected = (images.repeat(1, 3, 1, 1) - truth.repeat(1, 3, 1, 1)).abs().mean()
-    assert torch.allclose(chunked, expected, atol=1e-6)

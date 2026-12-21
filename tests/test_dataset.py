@@ -2,8 +2,8 @@ import pytest
 from conftest import MakeFont
 from torch.utils.data import DataLoader
 
-from hanzigen.data.dataset import GlyphPairDataset
-from hanzigen.data.split import split_codepoints
+from hanzigen.dataset.pairs import GlyphPairDataset
+from hanzigen.dataset.split import split_codepoints
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 
@@ -43,8 +43,8 @@ def test_dataset(make_font: MakeFont, num_workers: int) -> None:
     reference = make_font({SHE: BOX}, name="reference")
     dataset = GlyphPairDataset(
         [SHE, SHE_COMPAT],
-        GlyphRenderer(FontStack(target), img_size=64),
-        GlyphRenderer(FontStack(reference), img_size=64),
+        GlyphRenderer(FontStack(target), img_size=64, padding=0.1),
+        GlyphRenderer(FontStack(reference), img_size=64, padding=0.1),
     )
     dataset[0]  # open the fonts in this process before workers start
 

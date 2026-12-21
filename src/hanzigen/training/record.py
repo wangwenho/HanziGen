@@ -4,14 +4,15 @@ The YAML file stays the only source of settings; records are only compared.
 """
 
 import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from hanzigen.config import Config
+from hanzigen.files import read_json, write_json
+from hanzigen.fonts.jigmo import check_reference
 from hanzigen.fonts.stack import FontStack
+from hanzigen.models.architecture import read_architecture
+from hanzigen.paths import MODEL_FOLDERS, RunPaths, StagePaths
 
 # Changing any of these makes a trained model meaningless.
 SHARED = (
@@ -23,17 +24,27 @@ SHARED = (
     "data.split_ratios",
     "data.split_seed",
 )
-# Settings of a stage that do not change its result. `architecture` is a path:
-# what the file says is compared instead.
-FREE = ("architecture", "num_workers", "sample_every")
+# Settings of a stage that do not change its result. `architecture` is a name or
+# a path: what the architecture says is compared instead.
+FREE = ("architecture", "sample_every")
+# What has to be as it was in training for the model to make sense.
+TRAINED_WITH = (
+    "font.target",
+    "font.reference",
+    "data.img_size",
+    "data.padding",
+    "data.vertical_center",
+    "font_files",
+)
 
 
 def make_record(config: Config, stage: str, **extra: Any) -> dict[str, Any]:
     """The settings of `config`, the content of the files it points to for
     `stage`, and anything else that must not change."""
-    architecture = getattr(config, stage).architecture
-    content = json.loads(architecture.read_text(encoding="utf-8"))
-    files = {"architecture": content, "font_files": font_files(config)}
+    architecture = read_architecture(
+        getattr(config, stage).architecture, MODEL_FOLDERS[stage]
+    )
+    files = {"architecture": architecture, "font_files": font_files(config)}
     return config.model_dump(mode="json") | files | extra
 
 
@@ -48,15 +59,13 @@ def font_files(config: Config) -> dict[str, str]:
     }
 
 
-def vqvae_fingerprint(model: Path) -> str:
+def vqvae_fingerprint(stage: StagePaths) -> str:
     """Of the weights and the latent spread a U-Net is trained with."""
-    weights = model / "diffusion_pytorch_model.safetensors"
-    return fingerprint(weights, model / "latent.json")
+    return fingerprint(stage.weights, stage.latent)
 
 
 def save_record(record: dict[str, Any], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
+    write_json(path, record)
 
 
 def stage_fields(record: dict[str, Any], stage: str) -> tuple[str, ...]:
@@ -76,7 +85,7 @@ def check_record(
 ) -> None:
     """Raise if `current` differs from the record in `path`. A field the record
     does not have, from before the setting existed, is not compared."""
-    recorded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    recorded = read_json(path)
     differences = [
         f"  {field} is {_get(current, field)}, "
         f"but {stage} was trained with {_get(recorded, field)}"
@@ -93,6 +102,32 @@ def check_record(
                     remedy,
                 ]
             )
+        )
+
+
+def check_model(config: Config) -> None:
+    """Raise unless `model/` is complete and was trained with these fonts and
+    rendering settings."""
+    paths = RunPaths(config.name)
+    vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
+    if not (vqvae_stage.finished.is_file() and unet_stage.finished.is_file()):
+        raise FileNotFoundError(
+            f"no finished model in {paths.model_dir}. Run train-vqvae and "
+            "train-ldm first."
+        )
+    check_reference(config.font.reference)
+    check_record(
+        config.model_dump(mode="json") | {"font_files": font_files(config)},
+        unet_stage.finished,
+        "the model",
+        TRAINED_WITH,
+        "Change them back, or use another name and train again.",
+    )
+    trained = read_json(unet_stage.finished)
+    if trained["vqvae_sha256"] != vqvae_fingerprint(vqvae_stage):
+        raise ValueError(
+            f"{vqvae_stage.model} is not the VQ-VAE that {unet_stage.model} was "
+            "trained with."
         )
 
 

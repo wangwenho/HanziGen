@@ -6,29 +6,28 @@ again if it is missing, older than its PNG, or the settings changed.
 
 from pathlib import Path
 
-import yaml
 from torch.utils.data import DataLoader, Dataset
 from torchvision.io import ImageReadMode, decode_image
 
 from hanzigen.config import Config, VectorizeConfig
+from hanzigen.files import read_json, remove_unfinished, write_json, written_whole
 from hanzigen.inference.outline import Tracing, to_svg, trace
 from hanzigen.paths import RunPaths
-from hanzigen.training.record import save_record
 
 
 def vectorize(config: Config) -> None:
-    glyphs = RunPaths(config.name).glyphs_dir
-    images = sorted((glyphs / "png").glob("U+*.png"))
+    paths = RunPaths(config.name)
+    images = sorted(paths.png_dir.glob("U+*.png"))
     if not images:
-        raise FileNotFoundError(f"no glyphs in {glyphs / 'png'}. Run generate first.")
-    output = glyphs / "svg"
+        raise FileNotFoundError(f"no glyphs in {paths.png_dir}. Run generate first.")
+    output = paths.svg_dir
     output.mkdir(exist_ok=True)
+    remove_unfinished(output)
 
     options = config.vectorize
     settings = options.model_dump(mode="json")
-    record = glyphs / "vectorization.yaml"
-    del settings["num_workers"]  # does not change the outlines
-    changed = not record.is_file() or yaml.safe_load(record.read_text()) != settings
+    record = paths.vectorization_record
+    changed = not record.is_file() or read_json(record) != settings
     todo = []
     for image in images:
         svg = output / f"{image.stem}.svg"
@@ -44,12 +43,12 @@ def vectorize(config: Config) -> None:
     loader = DataLoader(
         _Tracing(todo, options),
         batch_size=None,
-        num_workers=options.num_workers,
+        num_workers=config.hardware.num_workers,
     )
     for count, _ in enumerate(loader, start=1):
         if count % 1000 == 0:
             print(f"{count:,}/{len(todo):,}", flush=True)
-    save_record(settings, record)
+    write_json(record, settings)
     print(f"Outlines saved to {output}")
 
 
@@ -71,9 +70,7 @@ class _Tracing(Dataset[str]):
 
 def _trace(image: Path, svg: Path, options: VectorizeConfig) -> None:
     grey = decode_image(str(image), mode=ImageReadMode.GRAY)[0].numpy()
-    contours = trace(grey, Tracing(**options.model_dump(exclude={"num_workers"})))
+    contours = trace(grey, Tracing(**options.model_dump()))
     height, width = grey.shape
-    # Written under another name first: a half written file would be kept.
-    partial = svg.with_suffix(".part")
-    partial.write_text(to_svg(contours, width, height), encoding="utf-8")
-    partial.replace(svg)
+    with written_whole(svg) as partial:
+        partial.write_text(to_svg(contours, width, height), encoding="utf-8")

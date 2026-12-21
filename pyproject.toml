@@ -9,11 +9,10 @@ requires-python = ">=3.14"
 dependencies = [
     "diffusers>=0.43.0",
     "lightning>=2.6.6",
-    "safetensors>=0.8.0",
-    "torchmetrics[image]>=1.9.0",
+    "torchmetrics>=1.9.0",
     "mlflow>=3.18.1",
     "fonttools>=4.69.1",
-    "freetype-py>=2.5.1",
+    "freetype-py>=2.5.1",  # for fontTools.pens.freetypePen, which renders glyphs
     "pyyaml>=6.0.4",
     "tyro>=1.0.17",
     "pydantic>=2.14.4",

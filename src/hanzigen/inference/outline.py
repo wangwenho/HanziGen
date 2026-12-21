@@ -15,20 +15,25 @@ from itertools import pairwise
 import contourpy
 import numpy as np
 
-# Arc length, in pixels, on each side of a point used to tell how sharply the
-# contour turns there, and to aim a curve that starts at it.
-REACH = 4
-# Sides shorter than this, in pixels, may be a corner cut off by antialiasing.
-CHAMFER = 2.5
+# Values that define the algorithm. Unlike the settings of `Tracing`, which
+# trade size for fidelity, changing them across a wide range hardly changes the
+# result on glyphs.
+REACH = 4  # points on each side of a point that tell how sharply the contour turns
+CORNER_ANGLE = 30  # turns of at least this many degrees are sharp corners
+MIN_LINE = 12  # shortest stretch, in pixels, that can be a straight line
+CHAMFER = 2.5  # sides shorter than this may be a corner cut off by antialiasing
+ENDS = 2  # points ignored at each end of a stretch: a corner rounds them off
+JOINT_LIMIT = 3  # a joint farther than this from its point is not trusted
+FIT_PASSES = 4  # rounds of refitting a curve before it is split
 
 
 @dataclass(frozen=True)
 class Tracing:
+    """What the user can judge from the picture: see `VectorizeConfig`."""
+
     threshold: int
     speck_size: float
-    corner_angle: float
     tolerance: float
-    min_line: float
 
 
 # A segment is its points after the start: 1 for a line, 3 for a cubic curve.
@@ -66,6 +71,11 @@ def _turns(points: np.ndarray) -> np.ndarray:
     after = np.roll(points, -REACH, axis=0) - points
     cross = before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0]
     return np.degrees(np.abs(np.arctan2(cross, (before * after).sum(axis=1))))
+
+
+def _sharpest_turn_near(turns: np.ndarray, index: int) -> float:
+    """The largest turn within two points of `index`."""
+    return float(turns.take(range(index - 2, index + 3), mode="wrap").max())
 
 
 def _simplify(points: np.ndarray, tolerance: float) -> list[int]:
@@ -109,12 +119,12 @@ def _line_through(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def _inner(points: np.ndarray) -> np.ndarray:
     """Without the ends, which antialiasing rounds off at a corner."""
-    return points[2:-2] if len(points) > 8 else points
+    return points[ENDS:-ENDS] if len(points) > 4 * ENDS else points
 
 
 def _is_straight(points: np.ndarray, options: Tracing) -> bool:
     length = np.linalg.norm(points[-1] - points[0])
-    if length < options.min_line:
+    if length < MIN_LINE:
         return False
     inner = _inner(points)
     centre, direction = _line_through(inner)
@@ -143,9 +153,7 @@ def _pieces(
     """Cut the contour into straight stretches and curved ones."""
 
     def corner(index: int) -> bool:
-        i = index % len(turns)
-        near = turns.take(range(i - 2, i + 3), mode="wrap")
-        return bool(near.max() >= options.corner_angle)
+        return _sharpest_turn_near(turns, index) >= CORNER_ANGLE
 
     pieces: list[_Piece] = []
     for i, j in pairwise(vertices):
@@ -244,7 +252,7 @@ def _join(
         elif one := line or previous:
             centre, direction = one
             joint = centre + ((here - centre) @ direction) * direction
-        joints.append(joint if np.linalg.norm(joint - here) < 3 else here)
+        joints.append(joint if np.linalg.norm(joint - here) < JOINT_LIMIT else here)
 
     segments: list[list[np.ndarray]] = []
     for index, piece in enumerate(pieces):
@@ -272,8 +280,7 @@ def _tangent(
     """Unit vector from the end of a curve into it; `way` is 1 at its start and
     -1 at its end."""
     count = len(points) - 1
-    sharp = turns.take(range(index - 2, index + 3), mode="wrap").max()
-    if sharp < options.corner_angle:
+    if _sharpest_turn_near(turns, index) < CORNER_ANGLE:
         if neighbour:  # carry on in the direction of the line
             return way * neighbour[1]
         vector = (
@@ -303,7 +310,7 @@ def _fit_curve(
         return [third]
     steps = np.r_[0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
     t = steps / steps[-1]
-    for _ in range(4):
+    for _ in range(FIT_PASSES):
         u = 1 - t
         a1 = (3 * u**2 * t)[:, None] * leaving
         a2 = (3 * u * t**2)[:, None] * arriving
@@ -324,8 +331,14 @@ def _fit_curve(
         if error.max() <= tolerance:
             return [[curve[1], curve[2], curve[3]]]
         t = _closer(curve, points, t)
-    middle = int(error[2:-2].argmax()) + 2 if len(points) > 5 else len(points) // 2
-    through = points[min(middle + 2, len(points) - 1)] - points[max(middle - 2, 0)]
+    middle = (
+        int(error[ENDS:-ENDS].argmax()) + ENDS
+        if len(points) > 2 * ENDS + 1
+        else len(points) // 2
+    )
+    through = (
+        points[min(middle + ENDS, len(points) - 1)] - points[max(middle - ENDS, 0)]
+    )
     through = through / (np.linalg.norm(through) or 1)
     return _fit_curve(points[: middle + 1], leaving, -through, tolerance) + _fit_curve(
         points[middle:], through, arriving, tolerance

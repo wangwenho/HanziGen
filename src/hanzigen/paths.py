@@ -1,27 +1,42 @@
 """Output locations. No other module builds output paths.
 
     outputs/<name>/
-    ├── splits/            train.txt, val.txt, split.yaml
+    ├── coverage/          written by `analyze`
+    ├── splits/            train.txt, val.txt, split.json
     ├── model/             everything needed to draw glyphs
-    │   ├── vqvae/         weights, latent.json, training.yaml
-    │   ├── unet/          weights, training.yaml
+    │   ├── vqvae/         weights, latent.json, training.json
+    │   ├── unet/          weights, training.json
     │   └── scheduler/
-    ├── glyphs/            png/, svg/ and generation.yaml
+    ├── glyphs/            png/, svg/, generation.json, vectorization.json
     ├── fonts/             written by `package`
-    ├── eval/              written by `evaluate`
+    ├── eval/              written by `evaluate`: metrics.json, <split>/gen|gt/
     └── train/             only needed to continue a training
-        ├── vqvae/         last.ckpt, samples/, training.yaml
-        └── ldm/           last.ckpt, samples/, training.yaml
+        ├── vqvae/         last.ckpt, samples/, training.json
+        └── ldm/           last.ckpt, samples/, training.json
+    outputs/mlflow/        experiment tracking of every name: mlflow.db, artifacts/
 
-`training.yaml` in `train/` is written when a stage starts; the copy next to the
+Files the program writes are JSON; YAML is for the settings you write.
+`training.json` in `train/` is written when a stage starts; the copy next to the
 model is written when it finishes.
 """
 
 from dataclasses import dataclass
 from pathlib import Path
 
-_MODEL_FOLDERS = {"vqvae": "vqvae", "ldm": "unet"}
-_RECORD = "training.yaml"
+OUTPUT_ROOT = Path("outputs")
+MLFLOW_DIR = OUTPUT_ROOT / "mlflow"
+MLFLOW_URI = f"sqlite:///{MLFLOW_DIR / 'mlflow.db'}"
+MLFLOW_ARTIFACTS = MLFLOW_DIR / "artifacts"
+# Folders of `OUTPUT_ROOT` that are not the output of a `name`.
+RESERVED_NAMES = frozenset({MLFLOW_DIR.name})
+
+WEIGHTS_FILE = "diffusion_pytorch_model.safetensors"
+LATENT_FILE = "latent.json"
+SCHEDULER_FOLDER = "scheduler"
+
+# Training stage -> folder of its model, which names the kind of its architecture.
+MODEL_FOLDERS = {"vqvae": "vqvae", "ldm": "unet"}
+_RECORD = "training.json"
 
 
 @dataclass(frozen=True)
@@ -41,9 +56,14 @@ class StagePaths:
         """The settings of a finished model. Its presence means it is complete."""
         return self.model / _RECORD
 
-    def ema_model(self, decay: float) -> Path:
-        """The best moving average of the weights, saved next to `model`."""
-        return self.model.with_name(f"{self.model.name}_ema{decay:g}")
+    @property
+    def weights(self) -> Path:
+        return self.model / WEIGHTS_FILE
+
+    @property
+    def latent(self) -> Path:
+        """The spread of the latent space, next to the VQ-VAE it was measured on."""
+        return self.model / LATENT_FILE
 
     @property
     def checkpoint(self) -> Path:
@@ -57,32 +77,72 @@ class StagePaths:
 @dataclass(frozen=True)
 class RunPaths:
     name: str
-    root: Path = Path("outputs")
+    root: Path = OUTPUT_ROOT
+
+    @property
+    def _run(self) -> Path:
+        return self.root / self.name
 
     @property
     def coverage_dir(self) -> Path:
-        return self.root / self.name / "coverage"
+        return self._run / "coverage"
 
     @property
     def model_dir(self) -> Path:
-        return self.root / self.name / "model"
+        return self._run / "model"
+
+    @property
+    def scheduler_dir(self) -> Path:
+        return self.model_dir / SCHEDULER_FOLDER
 
     @property
     def glyphs_dir(self) -> Path:
-        return self.root / self.name / "glyphs"
+        return self._run / "glyphs"
+
+    @property
+    def png_dir(self) -> Path:
+        return self.glyphs_dir / "png"
+
+    @property
+    def svg_dir(self) -> Path:
+        return self.glyphs_dir / "svg"
+
+    @property
+    def generation_record(self) -> Path:
+        return self.glyphs_dir / "generation.json"
+
+    @property
+    def vectorization_record(self) -> Path:
+        return self.glyphs_dir / "vectorization.json"
 
     @property
     def eval_dir(self) -> Path:
-        return self.root / self.name / "eval"
+        return self._run / "eval"
+
+    @property
+    def metrics_file(self) -> Path:
+        return self.eval_dir / "metrics.json"
+
+    def eval_images(self, split: str, kind: str) -> Path:
+        """The drawn (`gen`) or the real (`gt`) glyphs of a split."""
+        return self.eval_dir / split / kind
 
     @property
     def fonts_dir(self) -> Path:
-        return self.root / self.name / "fonts"
+        return self._run / "fonts"
 
     @property
     def splits_dir(self) -> Path:
-        return self.root / self.name / "splits"
+        return self._run / "splits"
+
+    @property
+    def split_record(self) -> Path:
+        return self.splits_dir / "split.json"
+
+    def split_file(self, split: str) -> Path:
+        return self.splits_dir / f"{split}.txt"
 
     def stage(self, stage: str) -> StagePaths:
-        run = self.root / self.name
-        return StagePaths(run / "model" / _MODEL_FOLDERS[stage], run / "train" / stage)
+        return StagePaths(
+            self.model_dir / MODEL_FOLDERS[stage], self._run / "train" / stage
+        )

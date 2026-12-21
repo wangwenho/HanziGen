@@ -4,15 +4,15 @@ from pathlib import Path
 import pytest
 from conftest import MakeFont
 
-from hanzigen.charsets.registry import DATA_DIR, PRESETS
+from hanzigen.charsets.registry import LISTS_DIR, PRESETS
 from hanzigen.cli import main
+from hanzigen.cli.tables import coverage_color
 from hanzigen.fonts.coverage import (
     CharsetCoverage,
     analyze_coverage,
     training_codepoints,
 )
 from hanzigen.fonts.stack import FontStack
-from hanzigen.tables import coverage_color
 
 BOX = (100, 0, 900, 800)
 ONE, TWO, THREE, SHE = (ord(c) for c in "一二三社")
@@ -67,7 +67,7 @@ def test_analyze_command(
     assert code == 0
     output = tmp_path / "outputs" / "demo" / "coverage"
     # `covered/` and `missing/` mirror the charset files.
-    expected = {p.relative_to(DATA_DIR) for p in DATA_DIR.rglob("*.txt")}
+    expected = {p.relative_to(LISTS_DIR) for p in LISTS_DIR.rglob("*.txt")}
     for font in ("target", "reference"):
         for kind in ("missing", "covered"):
             folder = output / font / kind
@@ -105,7 +105,7 @@ def test_font_without_chinese_characters(
 
     printed = capsys.readouterr().out
     assert "Not usable" in printed
-    assert "inference.charset" not in printed
+    assert "generate.charset" not in printed
 
 
 @pytest.mark.parametrize(

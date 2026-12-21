@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from hanzigen.charsets.registry import (
-    DATA_DIR,
+    LISTS_DIR,
     PRESETS,
     TREE,
     canonical,
@@ -41,8 +41,8 @@ def test_preset_size(name: str, codepoints: int) -> None:
 
 def test_leaves_and_data_files_match() -> None:
     files = {
-        p.relative_to(DATA_DIR).with_suffix("").as_posix()
-        for p in DATA_DIR.rglob("*.txt")
+        p.relative_to(LISTS_DIR).with_suffix("").as_posix()
+        for p in LISTS_DIR.rglob("*.txt")
     }
 
     assert {leaf for name in PRESETS for leaf in files_of(name)} == files
@@ -60,8 +60,8 @@ def test_group_stands_for_its_files() -> None:
 
 @pytest.mark.parametrize("level", ["l1", "l2"])
 def test_both_copies_of_big5_are_identical(level: str) -> None:
-    taiwan = DATA_DIR / "tw" / "big5" / f"{level}.txt"
-    hong_kong = DATA_DIR / "hk" / "big5" / f"{level}.txt"
+    taiwan = LISTS_DIR / "tw" / "big5" / f"{level}.txt"
+    hong_kong = LISTS_DIR / "hk" / "big5" / f"{level}.txt"
 
     assert hong_kong.read_bytes() == taiwan.read_bytes()
 

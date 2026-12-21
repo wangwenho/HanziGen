@@ -1,0 +1,39 @@
+"""The trained model as a function, for `generate` and `evaluate`."""
+
+from collections.abc import Callable
+from typing import cast
+
+import torch
+from diffusers.models.unets.unet_2d import UNet2DModel
+from diffusers.schedulers.scheduling_ddim import DDIMScheduler
+
+from hanzigen import hardware
+from hanzigen.config import Config
+from hanzigen.models import latent
+from hanzigen.models.diffusion import sample
+from hanzigen.models.factory import load_vqvae
+from hanzigen.paths import RunPaths
+
+
+def load_drawer(
+    config: Config, steps: int, seed: int
+) -> Callable[[torch.Tensor, list[int]], torch.Tensor]:
+    """Reference images and their code points in, drawn glyphs in [-1, 1] out."""
+    paths = RunPaths(config.name)
+    vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
+    hardware.select_gpu(config.hardware)
+    device = hardware.device()
+    vqvae = load_vqvae(vqvae_stage.model).to(device).eval()
+    unet = UNet2DModel.from_pretrained(unet_stage.model).to(device).eval()
+    scheduler = cast(
+        "DDIMScheduler", DDIMScheduler.from_pretrained(paths.scheduler_dir)
+    )
+    stats = latent.LatentStats.load(vqvae_stage.latent)
+
+    def draw(references: torch.Tensor, codepoints: list[int]) -> torch.Tensor:
+        condition = latent.encode(vqvae, references.to(device))
+        condition = (condition - stats.shift) * stats.scale
+        drawn = sample(unet, scheduler, condition, codepoints, steps=steps, seed=seed)
+        return latent.decode(vqvae, drawn / stats.scale + stats.shift).clamp(-1, 1)
+
+    return draw

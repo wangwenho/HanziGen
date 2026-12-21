@@ -5,13 +5,14 @@ variance. Diffusion adds unit-variance noise, so a latent with a much smaller
 spread would be drowned out (Rombach et al., 2022, appendix G).
 """
 
-import json
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import torch
 from diffusers.models.autoencoders.vq_model import VQModel
+
+from hanzigen.files import read_json, write_json
 
 
 @dataclass(frozen=True)
@@ -22,11 +23,11 @@ class LatentStats:
     scale: float
 
     def save(self, path: Path) -> None:
-        path.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
+        write_json(path, asdict(self))
 
     @classmethod
     def load(cls, path: Path) -> LatentStats:
-        return cls(**json.loads(path.read_text(encoding="utf-8")))
+        return cls(**read_json(path))
 
 
 @torch.no_grad()

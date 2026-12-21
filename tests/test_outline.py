@@ -4,9 +4,7 @@ import numpy as np
 
 from hanzigen.inference.outline import Tracing, trace
 
-OPTIONS = Tracing(
-    threshold=128, speck_size=4, corner_angle=30, tolerance=0.25, min_line=12
-)
+OPTIONS = Tracing(threshold=128, speck_size=4, tolerance=0.25)
 
 
 def covered(x0: float, x1: float, size: int = 64) -> np.ndarray:

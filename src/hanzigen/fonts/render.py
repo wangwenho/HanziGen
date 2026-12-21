@@ -16,11 +16,15 @@ from hanzigen.fonts.stack import FontStack, Glyph
 
 
 class GlyphRenderer:
+    """Draws glyphs of `fonts` on square canvases of `img_size` pixels. A glyph
+    is centred horizontally on its advance width and vertically on
+    `vertical_center` (the middle of the ascender and descender if None)."""
+
     def __init__(
         self,
         fonts: FontStack,
-        img_size: int = 512,
-        padding: float = 0.10,
+        img_size: int,
+        padding: float,
         vertical_center: float | None = None,
     ) -> None:
         self.fonts = fonts

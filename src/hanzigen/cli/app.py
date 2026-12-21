@@ -13,15 +13,14 @@ import tyro
 import yaml
 from pydantic import ValidationError
 
-from hanzigen import commands
+from hanzigen.cli import commands
 from hanzigen.config import Config, load_config
 
 
 @dataclass(frozen=True)
 class Command:
     help: str
-    run: Callable[..., None] | None = None
-    """None until the command is implemented."""
+    run: Callable[..., None]
     needs_config: bool = True
 
 
@@ -38,10 +37,12 @@ COMMANDS = {
         "Train the latent diffusion model (stage 2)", commands.train_ldm
     ),
     "evaluate": Command(
-        "Generate validation glyphs and compute metrics", commands.evaluate
+        "Score the model on the training and validation glyphs", commands.evaluate
     ),
     "generate": Command("Generate the missing glyphs", commands.generate),
-    "vectorize": Command("Convert PNG glyphs to SVG", commands.vectorize),
+    "vectorize": Command(
+        "Trace the generated glyphs into SVG outlines", commands.vectorize
+    ),
     "package": Command("Merge the new glyphs into the target font", commands.package),
     "run": Command("Run every step in order", commands.run),
 }
@@ -102,9 +103,6 @@ def parse_args(
 def main(argv: Sequence[str] | None = None) -> int:
     name, config = parse_args(argv)
     action = COMMANDS[name].run
-    if action is None:
-        print(f"{name} is not implemented yet", file=sys.stderr)
-        return 1
     try:
         if isinstance(config, InitArgs):
             action(config.font, config.name)

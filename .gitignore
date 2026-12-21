@@ -13,10 +13,14 @@ wheels/
 .pytest_cache/
 .ruff_cache/
 
-# Anchored with "/" so that src/hanzigen/data and fonts are not ignored.
+# Anchored with "/" so that only the folders at the top are ignored.
 
 # Fonts
 /data/
+
+# Your settings; only the template is kept
+/configs/*
+!/configs/template.yaml
 
 # Training, generation and evaluation outputs
 /outputs/

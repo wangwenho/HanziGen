@@ -2,12 +2,21 @@
 
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
+import torch
 import yaml
 from conftest import MakeFont
+from fakes import FakeLpips
 from test_training import CHARACTERS, config, run  # noqa: F401  (fixture)
+from torchmetrics.functional.image import (
+    peak_signal_noise_ratio,
+    structural_similarity_index_measure,
+)
+from torchmetrics.image import LearnedPerceptualImagePatchSimilarity
 
+from hanzigen import metrics
 from hanzigen.inference import evaluate
 
 MISSING = "百千"  # the reference font below has the first one only
@@ -27,7 +36,7 @@ def trained(
         "".join(f"{chr(c)}\n" for c in CHARACTERS) + "百\n千\n", encoding="utf-8"
     )
     settings = yaml.safe_load(config.read_text())
-    settings["inference"] = {"charset": "chars.txt", "sample_steps": 2}
+    settings["generate"] = {"charset": "chars.txt", "sample_steps": 2}
     config.write_text(yaml.safe_dump(settings))
     assert run("train-vqvae", config) == 0
     assert run("train-ldm", config) == 0
@@ -51,10 +60,14 @@ def test_the_missing_glyphs_are_drawn_once(
     assert Path("outputs/demo/glyphs/png/U+767E.png").stat().st_mtime_ns == before
 
 
-def test_chosen_characters_are_drawn_even_if_the_font_has_them(trained: Path) -> None:
-    assert run("generate", trained, "--inference.chars", "一二") == 0
+def test_a_charset_given_as_a_flag_replaces_the_one_in_the_file(
+    trained: Path,
+) -> None:
+    Path("other.txt").write_text("一\n百\n", encoding="utf-8")  # 一 is in the font
 
-    assert drawn() == ["U+4E00.png", "U+4E8C.png"]
+    assert run("generate", trained, "--generate.charset", "other.txt") == 0
+
+    assert drawn() == ["U+767E.png"]
 
 
 def test_only_the_model_folder_is_needed(trained: Path) -> None:
@@ -66,7 +79,7 @@ def test_only_the_model_folder_is_needed(trained: Path) -> None:
 @pytest.mark.parametrize(
     ("flags", "message"),
     [
-        (("--inference.sample-steps", "3"), "sample_steps is 3"),
+        (("--generate.sample-steps", "3"), "sample_steps is 3"),
         (("--data.padding", "0.2"), "data.padding is 0.2"),
     ],
 )
@@ -103,12 +116,8 @@ def test_generating_needs_a_trained_model(
 def test_the_validation_glyphs_are_scored(
     trained: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The real metric downloads a pretrained network.
-    monkeypatch.setattr(
-        evaluate,
-        "learned_perceptual_image_patch_similarity",
-        lambda a, b, reduction: (a - b).abs().mean(dim=(1, 2, 3)),
-    )
+    FakeLpips.built = 0
+    monkeypatch.setattr(metrics, "LearnedPerceptualImagePatchSimilarity", FakeLpips)
 
     assert run("evaluate", trained, "--evaluate.sample-steps", "2") == 0
 
@@ -120,4 +129,30 @@ def test_the_validation_glyphs_are_scored(
         assert set(report[split]["mean"]) == {"lpips", "psnr", "ssim"}
         for folder in ("gen", "gt"):
             assert len(list((output / split / folder).iterdir())) == len(glyphs)
-        assert (output / split / "worst.png").is_file()
+    assert not list(output.rglob("worst.png"))
+    assert FakeLpips.built == 1  # not once per batch, as the functional form is
+
+
+def test_the_metrics_of_a_batch_are_those_of_each_glyph_alone() -> None:
+    generator = torch.Generator().manual_seed(0)
+    drawn = torch.rand(5, 1, 32, 32, generator=generator) * 2 - 1
+    truth = torch.rand(5, 1, 32, 32, generator=generator) * 2 - 1
+
+    batch = evaluate._metrics(
+        drawn,
+        truth,
+        cast("LearnedPerceptualImagePatchSimilarity", FakeLpips(reduction="none")),
+    )
+
+    for i in range(5):
+        alone = (drawn[i : i + 1], truth[i : i + 1])
+        assert batch["psnr"][i] == pytest.approx(
+            peak_signal_noise_ratio(*alone, data_range=2.0).item(), abs=1e-4
+        )
+        assert batch["ssim"][i] == pytest.approx(
+            cast(
+                "torch.Tensor",
+                structural_similarity_index_measure(*alone, data_range=2.0),
+            ).item(),
+            abs=1e-5,
+        )

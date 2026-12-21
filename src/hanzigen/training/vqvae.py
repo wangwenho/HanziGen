@@ -8,16 +8,30 @@ from diffusers.models.autoencoders.vq_model import VQModel
 from lightning.pytorch.utilities.types import OptimizerLRScheduler
 from torch.nn.functional import mse_loss
 
-from hanzigen.data.dataset import GlyphBatch
+from hanzigen.dataset.pairs import GlyphBatch
+from hanzigen.models.factory import save_memory_in_training
 from hanzigen.training.optim import adam_with_cosine_decay
 
 
 class VQVAEModule(L.LightningModule):
-    def __init__(self, model: VQModel, lr: float, epochs: int) -> None:
+    def __init__(
+        self,
+        model: VQModel,
+        lr: float,
+        min_lr: float,
+        epochs: int,
+        save_memory: bool,
+    ) -> None:
         super().__init__()
         self.model = model
         self.lr = lr
+        self.min_lr = min_lr
         self.epochs = epochs
+        self.save_memory = save_memory
+
+    def setup(self, stage: str) -> None:
+        if self.save_memory:
+            save_memory_in_training(self.model)
 
     def training_step(self, batch: GlyphBatch, batch_idx: int) -> torch.Tensor:
         return self._step(batch, "train")
@@ -39,11 +53,14 @@ class VQVAEModule(L.LightningModule):
             },
             batch_size=len(images),
             prog_bar=True,
+            sync_dist=stage == "val",
         )
         return loss
 
     def configure_optimizers(self) -> OptimizerLRScheduler:
-        return adam_with_cosine_decay(self.model.parameters(), self.lr, self.epochs)
+        return adam_with_cosine_decay(
+            self.model.parameters(), self.lr, self.min_lr, self.epochs
+        )
 
     @torch.no_grad()
     def preview(self, batch: GlyphBatch) -> list[torch.Tensor]:
