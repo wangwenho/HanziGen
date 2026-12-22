@@ -2,15 +2,23 @@ from pathlib import Path
 
 import pytest
 
-from hanzigen.charsets.registry import (
-    LISTS_DIR,
-    PRESETS,
-    TREE,
+from hanzigen.charsets import (
+    CHARSETS_DIR,
     canonical,
-    files_of,
+    charset_tree,
+    han_codepoints,
+    lists_in,
     load_charset,
     read_charset,
 )
+
+REGIONS = ("tw", "cn", "hk", "jp", "kr")
+
+
+def built_in(name: str) -> Path:
+    """The folder or list called `name` in data/charsets/."""
+    folder = CHARSETS_DIR / name
+    return folder if folder.is_dir() else CHARSETS_DIR / f"{name}.txt"
 
 
 @pytest.mark.parametrize(
@@ -35,47 +43,65 @@ from hanzigen.charsets.registry import (
         ("kr", 4_900),
     ],
 )
-def test_preset_size(name: str, codepoints: int) -> None:
-    assert len(load_charset(name)) == codepoints
+def test_built_in_size(name: str, codepoints: int) -> None:
+    assert len(load_charset(built_in(name))) == codepoints
 
 
-def test_leaves_and_data_files_match() -> None:
-    files = {
-        p.relative_to(LISTS_DIR).with_suffix("").as_posix()
-        for p in LISTS_DIR.rglob("*.txt")
-    }
-
-    assert {leaf for name in PRESETS for leaf in files_of(name)} == files
+def test_the_han_ideographs_are_those_of_unihan() -> None:
+    assert han_codepoints() == set(load_charset(CHARSETS_DIR / "unicode" / "unihan"))
 
 
-def test_preset_depths() -> None:
-    assert (PRESETS["jp"], PRESETS["jp/jis"], PRESETS["jp/jis/l1"]) == (0, 1, 2)
+def test_tree_lists_folders_before_what_they_hold() -> None:
+    tree = charset_tree()
+
+    names = list(tree)
+    assert names.index("jp") < names.index("jp/jis") < names.index("jp/jis/l1")
+    assert tree["tw/big5"] == [
+        CHARSETS_DIR / "tw/big5/l1.txt",
+        CHARSETS_DIR / "tw/big5/l2.txt",
+    ]
+    assert tree["jp/joyo"] == [CHARSETS_DIR / "jp/joyo/all.txt"]
 
 
-def test_group_stands_for_its_files() -> None:
-    assert files_of("tw/big5") == ["tw/big5/l1", "tw/big5/l2"]
-    assert files_of("hk") == ["hk/big5/l1", "hk/big5/l2", "hk/hkscs/all"]
-    assert files_of("jp/joyo") == ["jp/joyo/all"]
+def test_tree_adds_only_what_is_elsewhere(tmp_path: Path) -> None:
+    mine = tmp_path / "mine.txt"
+    mine.write_text("一\n", encoding="utf-8")
+
+    tree = charset_tree([str(mine), str(CHARSETS_DIR / "jp")])
+
+    assert list(tree) == [*charset_tree(), str(mine)]
 
 
 @pytest.mark.parametrize("level", ["l1", "l2"])
 def test_both_copies_of_big5_are_identical(level: str) -> None:
-    taiwan = LISTS_DIR / "tw" / "big5" / f"{level}.txt"
-    hong_kong = LISTS_DIR / "hk" / "big5" / f"{level}.txt"
+    taiwan = CHARSETS_DIR / "tw" / "big5" / f"{level}.txt"
+    hong_kong = CHARSETS_DIR / "hk" / "big5" / f"{level}.txt"
 
     assert hong_kong.read_bytes() == taiwan.read_bytes()
 
 
-@pytest.mark.parametrize("region", TREE)
-def test_a_region_only_uses_its_own_folder(region: str) -> None:
-    assert all(leaf.startswith(f"{region}/") for leaf in files_of(region))
+@pytest.mark.parametrize("region", REGIONS)
+def test_every_region_has_a_folder(region: str) -> None:
+    assert lists_in(CHARSETS_DIR / region)
+
+
+def test_every_standard_is_a_folder() -> None:
+    standards = [p for region in CHARSETS_DIR.iterdir() for p in region.iterdir()]
+
+    assert all(path.is_dir() for path in standards)
+
+
+def test_the_list_to_try_things_with() -> None:
+    assert len(load_charset(CHARSETS_DIR / "custom" / "test")) == 10
 
 
 def test_overlapping_charsets_are_merged() -> None:
-    both = load_charset("jp/jis/l1", "jp/joyo")
+    l1, joyo = built_in("jp/jis/l1"), built_in("jp/joyo")
+
+    both = load_charset(l1, joyo)
 
     assert len(both) == len(set(both))
-    assert len(both) < len(load_charset("jp/jis/l1")) + len(load_charset("jp/joyo"))
+    assert len(both) < len(load_charset(l1)) + len(load_charset(joyo))
 
 
 def test_canonical_maps_compatibility_ideographs() -> None:
@@ -88,6 +114,16 @@ def test_custom_file(tmp_path: Path) -> None:
     path.write_text("二\n一\n\n一\n", encoding="utf-8")
 
     assert load_charset(path) == [ord("一"), ord("二")]
+    assert load_charset(tmp_path) == [ord("一"), ord("二")]  # its folder too
+
+
+@pytest.mark.parametrize("name", ["nope.txt", "jp", "notes.md", "empty"])
+def test_what_holds_no_list_is_refused(tmp_path: Path, name: str) -> None:
+    (tmp_path / "notes.md").write_text("一\n", encoding="utf-8")
+    (tmp_path / "empty").mkdir()
+
+    with pytest.raises(ValueError, match="not a .txt list"):
+        load_charset(tmp_path / name)
 
 
 def test_custom_file_with_two_characters_on_a_line(tmp_path: Path) -> None:

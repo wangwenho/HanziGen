@@ -42,8 +42,8 @@ def init(font: Path, name: str | None) -> None:
         packageable_font(fonts)
     except ValueError as error:
         print(f"Warning: {error}")
-    print(f"Next: uv run hanzigen analyze --config {path}   (what is missing)")
-    print(f"      uv run hanzigen run --config {path}       (everything)")
+    print(f"Next: hanzigen analyze --config {path}   (what is missing)")
+    print(f"      hanzigen run --config {path}       (everything)")
 
 
 def run(config: Config) -> None:
@@ -51,7 +51,6 @@ def run(config: Config) -> None:
     from hanzigen.fonts.jigmo import DEFAULT_DIR, ensure_jigmo
     from hanzigen.fonts.package import packageable_font
     from hanzigen.fonts.stack import FontStack
-    from hanzigen.paths import RunPaths
 
     # Found out now rather than after hours of training.
     packageable_font(FontStack(config.font.target))
@@ -64,12 +63,12 @@ def run(config: Config) -> None:
     for title, step in (
         ("Stage 1: VQ-VAE", train_vqvae),
         ("Stage 2: U-Net", train_ldm),
-        ("Drawing the missing glyphs", generate),
     ):
         print(f"\n== {title}")
         step(config)
-    if not any(RunPaths(config.name).png_dir.glob("U+*.png")):
-        print("The font is missing nothing from the charset: no new font needed.")
+    print("\n== Drawing the missing glyphs")
+    if not generate(config):
+        print("The charset has nothing to add to the font: no new font needed.")
         return
     for title, step in (("Tracing outlines", vectorize), ("Writing the font", package)):
         print(f"\n== {title}")
@@ -88,10 +87,10 @@ def train_ldm(config: Config) -> None:
     run.train_ldm(config)
 
 
-def generate(config: Config) -> None:
+def generate(config: Config) -> int:
     from hanzigen.inference import generate as inference
 
-    inference.generate(config)
+    return inference.generate(config)
 
 
 def evaluate(config: Config) -> None:
@@ -117,7 +116,7 @@ def _print_generation_plan(
 ) -> None:
     """What `generate` would do with the charset of the config; with `advice`,
     also how to change it."""
-    from hanzigen.charsets.registry import load_charset
+    from hanzigen.charsets import load_charset
     from hanzigen.fonts.coverage import plan_generation
 
     charset = config.generate.charset
@@ -129,10 +128,10 @@ def _print_generation_plan(
     )
     if advice:
         print(
-            "To draw others, set a name from the first column, or your own .txt "
-            "list (one character per line), in your config:\n\n"
+            "To draw others, name other lists or folders in your config, or a .txt "
+            "of your own (one character per line):\n\n"
             "  generate:\n"
-            "    charset: tw/moe/l1\n"
+            "    charset: [data/charsets/tw/moe/l1.txt]\n"
         )
 
 
@@ -153,8 +152,8 @@ def _analyze(config: Config, full: bool) -> bool:
     check_reference(config.font.reference)
     target = FontStack(config.font.target)
     reference = FontStack(config.font.reference)
-    report = analyze_coverage(target, reference)
-    output_dir = RunPaths(config.name).coverage_dir
+    report = analyze_coverage(target, reference, config.generate.charset)
+    output_dir = RunPaths(config.name).analyze_dir
     report.save(output_dir)
 
     for label, fonts, coverage in (

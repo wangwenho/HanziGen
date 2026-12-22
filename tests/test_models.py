@@ -1,9 +1,9 @@
-import json
 from pathlib import Path
 
 import pytest
 import torch
 
+from hanzigen.config import DataConfig
 from hanzigen.models.diffusion import initial_noise
 from hanzigen.models.factory import (
     build_scheduler,
@@ -18,15 +18,15 @@ def test_default_architectures_have_the_planned_size() -> None:
     def millions(model: torch.nn.Module) -> float:
         return sum(p.numel() for p in model.parameters()) / 1e6
 
-    assert millions(build_vqvae("default", 0.25)) == pytest.approx(0.65, abs=0.02)
-    unet = build_unet("default", latent_channels=2)
+    assert millions(build_vqvae(0.25)) == pytest.approx(0.65, abs=0.02)
+    unet = build_unet(latent_channels=2)
     assert millions(unet) == pytest.approx(55.5, abs=0.1)
 
 
-def test_commitment_loss_has_the_smaller_weight(tmp_path: Path) -> None:
-    architecture = tmp_path / "vqvae.json"
-    architecture.write_text(json.dumps({"latent_channels": 2, "num_vq_embeddings": 4}))
-    model = build_vqvae(str(architecture), 0.25)
+def test_commitment_loss_has_the_smaller_weight(
+    tmp_path: Path, tiny_models: Path
+) -> None:
+    model = build_vqvae(0.25)
 
     assert model.quantize.legacy is False
     # The fix survives saving and loading, and keeps the codebook.
@@ -38,11 +38,9 @@ def test_commitment_loss_has_the_smaller_weight(tmp_path: Path) -> None:
     )
 
 
-def test_latents_are_normalized(tmp_path: Path) -> None:
-    architecture = tmp_path / "vqvae.json"
-    architecture.write_text(json.dumps({"latent_channels": 2, "num_vq_embeddings": 4}))
-    model = build_vqvae(str(architecture), 0.25).eval()
-    batches = [torch.rand(4, 3, 32, 32), torch.rand(2, 3, 32, 32)]
+def test_latents_are_normalized(tiny_models: Path) -> None:
+    model = build_vqvae(0.25).eval()
+    batches = [torch.rand(4, 1, 32, 32), torch.rand(2, 1, 32, 32)]
 
     stats = measure_stats(model, batches)
 
@@ -71,17 +69,19 @@ def test_scheduler_uses_the_sigmoid_schedule() -> None:
     assert betas[500].item() == pytest.approx((0.00085 + 0.012) / 2, abs=1e-4)
 
 
-def test_a_mistake_in_an_architecture_file_names_the_file(tmp_path: Path) -> None:
-    typo = tmp_path / "typo.json"
-    typo.write_text(json.dumps({"layers_per_blok": 2}))
-    fixed = tmp_path / "fixed.json"
-    fixed.write_text(json.dumps({"in_channels": 3}))
-    broken = tmp_path / "broken.json"
-    broken.write_text("{")
+def test_a_broken_architecture_file_is_named(tiny_models: Path) -> None:
+    (tiny_models / "vqvae.json").write_text("{")
 
-    with pytest.raises(ValueError, match=r"typo\.json: .*layers_per_blok"):
-        build_unet(str(typo), latent_channels=2)
-    with pytest.raises(ValueError, match=r"fixed\.json: in_channels is set"):
-        build_unet(str(fixed), latent_channels=2)
-    with pytest.raises(ValueError, match=r"broken\.json is not valid JSON"):
-        build_vqvae(str(broken), 0.25)
+    with pytest.raises(ValueError, match=r"vqvae\.json is not valid JSON"):
+        build_vqvae(0.25)
+
+
+@pytest.mark.parametrize(
+    ("img_size", "fits"), [(320, True), (288, False), (100, False)]
+)
+def test_the_image_size_has_to_fit_the_models(img_size: int, fits: bool) -> None:
+    if fits:
+        assert DataConfig(img_size=img_size).img_size == img_size
+    else:
+        with pytest.raises(ValueError, match="multiple of 64"):
+            DataConfig(img_size=img_size)

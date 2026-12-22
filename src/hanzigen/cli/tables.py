@@ -1,9 +1,12 @@
 """Terminal tables."""
 
+from pathlib import Path
+
 from rich import box
 from rich.console import Console
 from rich.table import Table
 
+from hanzigen.charsets import CHARSETS_DIR
 from hanzigen.fonts.coverage import CharsetCoverage
 
 # Narrower than this, rich would cut off numbers; let the terminal wrap instead.
@@ -20,7 +23,7 @@ def print_coverage(
     target: list[CharsetCoverage], reference: list[CharsetCoverage]
 ) -> None:
     """One row per charset, with the two fonts side by side."""
-    table = Table(box=box.ROUNDED)
+    table = Table(box=box.ROUNDED, caption=f"Names are paths in {CHARSETS_DIR}/")
     table.add_column("charset", no_wrap=True)
     for font in ("target", "reference"):
         for column in ("covered", "missing", "%"):
@@ -28,9 +31,6 @@ def print_coverage(
 
     for rows in zip(target, reference, strict=True):
         name, depth = rows[0].name, rows[0].depth
-        # An "all" row would repeat the numbers of the standard above it.
-        if name.endswith("/all"):
-            continue
         if depth == 0:
             table.add_section()
         cells = []
@@ -40,7 +40,11 @@ def print_coverage(
                 f"{len(row.missing):,}",
                 f"[{coverage_color(row.percent)}]{row.percent}%[/]",
             ]
-        table.add_row("  " * depth + name, *cells, style="bold" if depth == 0 else None)
+        # The whole path of a list from elsewhere would push the numbers out.
+        label = Path(name).name if name.endswith(".txt") else name
+        table.add_row(
+            "  " * depth + label, *cells, style="bold" if depth == 0 else None
+        )
 
     console = Console()
     console.width = max(console.width, MIN_WIDTH)

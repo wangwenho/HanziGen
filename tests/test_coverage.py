@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from conftest import MakeFont
 
-from hanzigen.charsets.registry import LISTS_DIR, PRESETS
+from hanzigen.charsets import CHARSETS_DIR, charset_tree
 from hanzigen.cli import main
 from hanzigen.cli.tables import coverage_color
 from hanzigen.fonts.coverage import (
@@ -33,7 +33,8 @@ def test_coverage(fonts: tuple[Path, Path]) -> None:
     assert report.trainable == 2
     assert (report.target.han, report.reference.han) == (2, 4)
     target_core = {c.name: c for c in report.target.charsets}["unicode/core2020"]
-    assert [c.name for c in report.target.charsets] == list(PRESETS)
+    names = [name for name in charset_tree() if not name.endswith("/all")]
+    assert [c.name for c in report.target.charsets] == names
     assert target_core.covered == [ONE, SHE]
     assert TWO in target_core.missing  # its glyph is empty
     reference_core = {c.name: c for c in report.reference.charsets}["unicode/core2020"]
@@ -47,6 +48,7 @@ def test_training_set_needs_both_fonts(make_font: MakeFont) -> None:
 
 
 def test_analyze_command(
+    charsets: None,
     fonts: tuple[Path, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -65,9 +67,12 @@ def test_analyze_command(
     )
 
     assert code == 0
-    output = tmp_path / "outputs" / "demo" / "coverage"
-    # `covered/` and `missing/` mirror the charset files.
-    expected = {p.relative_to(LISTS_DIR) for p in LISTS_DIR.rglob("*.txt")}
+    output = tmp_path / "outputs" / "demo" / "analyze"
+    # `covered/` and `missing/` mirror the lists in data/charsets/.
+    lists = tmp_path / CHARSETS_DIR
+    expected = {
+        p.relative_to(lists) for p in lists.rglob("*.txt", recurse_symlinks=True)
+    }
     for font in ("target", "reference"):
         for kind in ("missing", "covered"):
             folder = output / font / kind
@@ -81,10 +86,10 @@ def test_analyze_command(
     assert "covered" in printed
     assert "reference" in printed
     assert "    jp/jis/l1" in printed
-    assert "jp/joyo/all" not in printed
 
 
 def test_font_without_chinese_characters(
+    charsets: None,
     make_font: MakeFont,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -128,6 +133,7 @@ def test_percent_is_rounded_down(covered: int, percent: int) -> None:
 
 
 def test_missing_jigmo_says_how_to_get_it(
+    charsets: None,
     fonts: tuple[Path, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -152,3 +158,32 @@ def test_missing_font_folder(
 
     assert code == 1
     assert "no font file" in capsys.readouterr().err
+
+
+def test_your_own_list_is_analyzed_too(
+    charsets: None,
+    fonts: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target, reference = fonts
+    monkeypatch.chdir(tmp_path)
+    Path("mine.txt").write_text("一\n二\n", encoding="utf-8")
+    flags = [f"--font.target={target}", f"--font.reference={reference}"]
+
+    assert (
+        main(["analyze", "--name=demo", *flags, "--generate.charset", "mine.txt"]) == 0
+    )
+
+    output = Path("outputs/demo/analyze")
+    saved = json.loads((output / "coverage.json").read_text())
+    assert saved["target"]["charsets"]["mine.txt"] == {
+        "total": 2,
+        "covered": 1,
+        "missing": 1,
+    }
+    assert saved["reference"]["charsets"]["mine.txt"]["covered"] == 2
+    missing = output / "target" / "missing" / "other" / "mine.txt"
+    assert missing.read_text("utf-8") == "二\n"
+    assert "mine.txt" in capsys.readouterr().out

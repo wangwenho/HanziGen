@@ -17,7 +17,7 @@ from hanzigen import metrics
 from hanzigen.dataset.pairs import GlyphBatch
 from hanzigen.models import latent
 from hanzigen.models.diffusion import sample
-from hanzigen.paths import SCHEDULER_FOLDER
+from hanzigen.seeds import SCORE_SEED
 from hanzigen.training.optim import adam_with_cosine_decay
 
 
@@ -127,6 +127,7 @@ class LDMModule(L.LightningModule):
             self.encode(reference),
             batch["codepoint"].tolist(),
             steps=self.sample_steps,
+            seed=SCORE_SEED,
         )
         return [reference, batch["target"].to(self.device), self.decode(drawn)]
 
@@ -136,6 +137,4 @@ class LDMModule(L.LightningModule):
         )
 
     def export(self, directory: Path) -> None:
-        """Save the U-Net to `directory` and the scheduler next to it."""
         self.unet.save_pretrained(directory)
-        self.scheduler.save_pretrained(directory.parent / SCHEDULER_FOLDER)

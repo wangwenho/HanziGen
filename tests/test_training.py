@@ -7,47 +7,32 @@ from pathlib import Path
 import pytest
 import torch
 import yaml
-from conftest import MakeFont
+from conftest import TINY_VQVAE, MakeFont
 from fakes import FakeLpips
+from mlflow import MlflowClient
 
 from hanzigen import metrics
 from hanzigen.cli import main
 from hanzigen.dataset.datamodule import GlyphDataModule
 from hanzigen.dataset.split import load_or_create_splits
 from hanzigen.models.factory import load_vqvae
-from hanzigen.paths import RunPaths
+from hanzigen.paths import MLFLOW_URI, RunPaths
 from hanzigen.training import vqvae as vqvae_module
+from hanzigen.training.ldm import LDMModule
 from hanzigen.training.vqvae import VQVAEModule
 
 CHARACTERS = [ord(c) for c in "一二三四五六七八九十"]
-TINY_VQVAE = {
-    "in_channels": 1,
-    "out_channels": 1,
-    "down_block_types": ["DownEncoderBlock2D"] * 2,
-    "up_block_types": ["UpDecoderBlock2D"] * 2,
-    "block_out_channels": [8, 16],
-    "norm_num_groups": 8,
-    "latent_channels": 2,
-    "num_vq_embeddings": 8,
-    "mid_block_add_attention": False,
-}
-TINY_UNET = {
-    "down_block_types": ["DownBlock2D"] * 2,
-    "up_block_types": ["UpBlock2D"] * 2,
-    "block_out_channels": [8, 16],
-    "norm_num_groups": 8,
-    "layers_per_block": 1,
-    "add_attention": False,
-}
 
 
 @pytest.fixture
 def config(
-    make_font: MakeFont, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    make_font: MakeFont,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    charsets: None,
+    tiny_models: Path,
 ) -> Path:
     glyphs = {c: (100 + 20 * i, 0, 900, 800) for i, c in enumerate(CHARACTERS)}
-    (tmp_path / "vqvae.json").write_text(json.dumps(TINY_VQVAE))
-    (tmp_path / "unet.json").write_text(json.dumps(TINY_UNET))
     stage = {"batch_size": 4, "epochs": 1, "precision": "32-true"}
     settings = {
         "name": "demo",
@@ -57,8 +42,8 @@ def config(
         },
         "data": {"img_size": 32},
         "hardware": {"num_workers": 0, "compile": False},  # no compiling in tests
-        "vqvae": {"architecture": "vqvae.json", **stage},
-        "ldm": {"architecture": "unet.json", "sample_steps": 2, **stage},
+        "vqvae": stage,
+        "ldm": {"sample_steps": 2, **stage},
     }
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(settings))
@@ -81,12 +66,13 @@ def test_both_stages(config: Path) -> None:
     for stage in ("vqvae", "ldm"):
         assert (output / "train" / stage / "last.ckpt").is_file()
         assert (output / "train" / stage / "training.json").is_file()
-        assert (output / "train" / stage / "samples" / "epoch_0001.png").is_file()
+        assert (output / "train" / stage / "previews" / "epoch_0001.png").is_file()
     model = output / "model"
-    for name in ("vqvae", "unet"):
+    assert sorted(p.name for p in model.iterdir()) == ["ldm", "vqvae"]
+    for name in ("vqvae", "ldm"):
         assert (model / name / "config.json").is_file()
-        assert (model / name / "training.json").is_file()
-    assert (model / "scheduler" / "scheduler_config.json").is_file()
+        record = json.loads((model / name / "training.json").read_text())
+        assert name in record and "package" not in record
     assert json.loads((model / "vqvae" / "latent.json").read_text())["scale"] > 0
 
 
@@ -130,7 +116,7 @@ def test_interrupted_training_continues_by_itself(
 
 
 def test_a_trained_model_is_skipped_and_never_overwritten(
-    config: Path, capsys: pytest.CaptureFixture[str]
+    config: Path, tiny_models: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run("train-vqvae", config) == 0
     weights = Path("outputs/demo/model/vqvae/diffusion_pytorch_model.safetensors")
@@ -141,7 +127,8 @@ def test_a_trained_model_is_skipped_and_never_overwritten(
 
     assert run("train-vqvae", config, "--vqvae.epochs", "2") == 1
     assert "vqvae.epochs is 2" in capsys.readouterr().err
-    Path("vqvae.json").write_text(json.dumps(TINY_VQVAE | {"num_vq_embeddings": 4}))
+    other = TINY_VQVAE | {"num_vq_embeddings": 4}
+    (tiny_models / "vqvae.json").write_text(json.dumps(other))
     assert run("train-vqvae", config) == 1
     assert "architecture is" in capsys.readouterr().err
     assert weights.read_bytes() == before
@@ -339,3 +326,76 @@ def test_the_seed_fixes_the_trained_weights(config: Path) -> None:
     # Parallel floating point sums are not bit-for-bit repeatable, so allow a
     # small difference between the two runs with the same seed.
     assert distance(first, same) < distance(first, other) / 5
+
+
+def test_one_experiment_per_name_and_a_resumed_stage_keeps_its_run(
+    config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(self: VQVAEModule) -> None:
+        if self.current_epoch == 1:
+            raise RuntimeError("interrupted")
+
+    # MLflow keeps one connection per tracking URI, so tests share a database:
+    # an experiment of its own keeps the runs of other tests out.
+    flags = ("--name", "resumed", "--vqvae.epochs", "2")
+    with monkeypatch.context() as patch:
+        patch.setattr(VQVAEModule, "on_train_epoch_start", interrupt)
+        assert run("train-vqvae", config, *flags) == 1
+    # A setting that does not change the result may differ when it continues.
+    assert run("train-vqvae", config, *flags, "--vqvae.preview-every", "1") == 0
+
+    client = MlflowClient(MLFLOW_URI)
+    experiment = client.get_experiment_by_name("resumed")
+    assert experiment is not None
+    runs = client.search_runs([experiment.experiment_id])
+    assert [r.info.run_name for r in runs] == ["vqvae"]
+
+
+def test_changing_the_noising_process_needs_another_model(
+    config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run("train-vqvae", config) == 0
+    assert run("train-ldm", config) == 0
+
+    assert run("generate", config, "--ldm.beta-end", "0.02") == 1
+    assert "ldm.beta_end is 0.02" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("stage", ["vqvae", "ldm"])
+def test_a_resumed_training_draws_what_an_uninterrupted_one_would(
+    config: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    """The order of the glyphs and the noise of every epoch."""
+    module = {"vqvae": VQVAEModule, "ldm": LDMModule}[stage]
+    step = module.training_step
+    seen: list[tuple[int, list[int], list[float]]] = []
+
+    def spy(self, batch, batch_idx):
+        noise = torch.rand(3, device=batch["target"].device).tolist()
+        seen.append((self.current_epoch, batch["codepoint"].tolist(), noise))
+        return step(self, batch, batch_idx)
+
+    def interrupt(self) -> None:
+        if self.current_epoch == 1:
+            raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(module, "training_step", spy)
+    # Workers, because starting them draws from a generator too.
+    flags = (f"--{stage}.epochs", "3", "--hardware.num-workers", "1")
+
+    def train(name: str) -> int:
+        if stage == "ldm":
+            assert run("train-vqvae", config, "--name", name) == 0
+            seen.clear()  # only the stage under test
+        return run(f"train-{stage}", config, "--name", name, *flags)
+
+    assert train("whole") == 0
+    whole, seen[:] = list(seen), []
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "on_train_epoch_start", interrupt, raising=False)
+        assert train("resumed") == 1
+    assert run(f"train-{stage}", config, "--name", "resumed", *flags) == 0
+
+    assert seen == whole
+    orders = [codepoints for _, codepoints, _ in whole]
+    assert orders[:2] != orders[2:4]  # still a new order each epoch

@@ -1,6 +1,9 @@
 """The `hanzigen` command.
 
 Precedence: command-line flags > YAML file > defaults in `config.py`.
+
+Every command runs in the HanziGen folder: the paths in a config, `data/`,
+`configs/`, `outputs/` and `mlflow/` are all relative to it.
 """
 
 import argparse
@@ -16,35 +19,67 @@ from pydantic import ValidationError
 from hanzigen.cli import commands
 from hanzigen.config import Config, load_config
 
+# The checkout that holds this source file (src/hanzigen/cli/app.py).
+PROJECT_DIR = Path(__file__).resolve().parents[3]
+
+
+def in_project_dir() -> bool:
+    return Path.cwd() == PROJECT_DIR
+
 
 @dataclass(frozen=True)
 class Command:
     help: str
-    run: Callable[..., None]
-    needs_config: bool = True
+    run: Callable[..., object]
+    reads: str = ""
+    """The settings the command uses. Every command takes the whole config."""
+
+    @property
+    def needs_config(self) -> bool:
+        return bool(self.reads)
 
 
 COMMANDS = {
-    "init": Command(
-        "Create a YAML config for a target font", commands.init, needs_config=False
+    "init": Command("Create a YAML config for a target font", commands.init),
+    "fetch": Command("Download the Jigmo reference font", commands.fetch),
+    "analyze": Command(
+        "Find the characters the font is missing",
+        commands.analyze,
+        reads="name, font, generate.charset",
     ),
-    "fetch": Command(
-        "Download the Jigmo reference font", commands.fetch, needs_config=False
+    "train-vqvae": Command(
+        "Train the VQ-VAE (stage 1)",
+        commands.train_vqvae,
+        reads="name, font, data, hardware, vqvae",
     ),
-    "analyze": Command("Find the characters the font is missing", commands.analyze),
-    "train-vqvae": Command("Train the VQ-VAE (stage 1)", commands.train_vqvae),
     "train-ldm": Command(
-        "Train the latent diffusion model (stage 2)", commands.train_ldm
+        "Train the latent diffusion model (stage 2)",
+        commands.train_ldm,
+        reads="name, font, data, hardware, ldm",
     ),
     "evaluate": Command(
-        "Score the model on the training and validation glyphs", commands.evaluate
+        "Score the model on the validation glyphs",
+        commands.evaluate,
+        reads="name, font, data, hardware, ldm, evaluate",
     ),
-    "generate": Command("Generate the missing glyphs", commands.generate),
+    "generate": Command(
+        "Generate the missing glyphs",
+        commands.generate,
+        reads="name, font, data, hardware, ldm, generate",
+    ),
     "vectorize": Command(
-        "Trace the generated glyphs into SVG outlines", commands.vectorize
+        "Trace the generated glyphs into SVG outlines",
+        commands.vectorize,
+        reads="name, hardware, vectorize",
     ),
-    "package": Command("Merge the new glyphs into the target font", commands.package),
-    "run": Command("Run every step in order", commands.run),
+    "package": Command(
+        "Merge the new glyphs into the target font",
+        commands.package,
+        reads="name, font, data, generate.charset, package",
+    ),
+    "run": Command(
+        "Run every step in order", commands.run, reads="everything but evaluate"
+    ),
 }
 
 
@@ -77,6 +112,10 @@ def parse_args(
             subparser.add_argument("--name", help="name of the config and output")
     args, flags = parser.parse_known_args(argv)
 
+    # Before the config is read: the paths in it start in the project folder.
+    if not (in_project_dir() or {"-h", "--help"} & set(flags)):
+        parser.error(f"run hanzigen in its folder:\n  cd {PROJECT_DIR}")
+
     if not COMMANDS[args.command].needs_config:
         if flags:
             parser.error(f"unrecognized arguments: {' '.join(flags)}")
@@ -94,7 +133,10 @@ def parse_args(
         args=flags,
         default=base,
         prog=f"hanzigen {args.command} [--config FILE]",
-        description=f"{COMMANDS[args.command].help}. Flags override values in FILE.",
+        description=(
+            f"{COMMANDS[args.command].help}. Flags override values in FILE. "
+            f"This command reads: {COMMANDS[args.command].reads}."
+        ),
     )
     assert isinstance(config, Config)  # `default=base` widens the type to Optional
     return args.command, config

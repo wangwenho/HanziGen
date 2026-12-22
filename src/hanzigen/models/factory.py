@@ -8,12 +8,12 @@ from diffusers.models.autoencoders.vq_model import VQModel
 from diffusers.models.unets.unet_2d import UNet2DModel
 from diffusers.schedulers.scheduling_ddim import DDIMScheduler
 
-from hanzigen.models.architecture import BUILT_IN, read_architecture
+from hanzigen.models.architecture import read_architecture
 
 
-def build_vqvae(architecture: str, commitment_cost: float) -> VQModel:
-    """A new VQ-VAE. `architecture` is `default` or the path of a JSON file."""
-    return _fix_quantizer(_build(VQModel, architecture, "vqvae"), commitment_cost)
+def build_vqvae(commitment_cost: float) -> VQModel:
+    """A new VQ-VAE."""
+    return _fix_quantizer(VQModel(**read_architecture("vqvae")), commitment_cost)
 
 
 def load_vqvae(directory: Path) -> VQModel:
@@ -32,12 +32,11 @@ def save_memory_in_training(model: VQModel) -> None:
     model.enable_gradient_checkpointing()
 
 
-def build_unet(architecture: str, latent_channels: int) -> UNet2DModel:
-    """The input is the noisy latent concatenated with the reference latent."""
-    return _build(
-        UNet2DModel,
-        architecture,
-        "unet",
+def build_unet(latent_channels: int) -> UNet2DModel:
+    """The input is the noisy latent concatenated with the reference latent, so
+    the channels follow from the VQ-VAE."""
+    return UNet2DModel(
+        **read_architecture("ldm"),
         in_channels=2 * latent_channels,
         out_channels=latent_channels,
     )
@@ -65,18 +64,3 @@ def _fix_quantizer(model: VQModel, commitment_cost: float) -> VQModel:
     quantizer.load_state_dict(model.quantize.state_dict())
     model.quantize = quantizer
     return model
-
-
-def _build[Model](
-    model: type[Model], architecture: str, kind: str, **fixed: int
-) -> Model:
-    """Construct a model from its architecture. A mistake in a file of yours is an
-    error that names it, not a traceback."""
-    settings = read_architecture(architecture, kind)
-    where = "the built-in architecture" if architecture == BUILT_IN else architecture
-    if clash := sorted(fixed.keys() & settings.keys()):
-        raise ValueError(f"{where}: {', '.join(clash)} is set by the program")
-    try:
-        return model(**settings, **fixed)
-    except TypeError as error:
-        raise ValueError(f"{where}: {error}") from None

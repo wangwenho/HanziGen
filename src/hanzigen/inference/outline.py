@@ -32,8 +32,8 @@ class Tracing:
     """What the user can judge from the picture: see `VectorizeConfig`."""
 
     threshold: int
-    speck_size: float
-    tolerance: float
+    speck_size_px: float
+    tolerance_px: float
 
 
 # A segment is its points after the start: 1 for a line, 3 for a cubic curve.
@@ -48,7 +48,7 @@ def trace(grey: np.ndarray, options: Tracing) -> list[Contour]:
         assert isinstance(line, np.ndarray)
         # Samples sit at pixel centres; one pixel of padding was added.
         points = line[:-1] - 0.5
-        if len(points) < 4 or np.ptp(points, axis=0).max() < options.speck_size:
+        if len(points) < 4 or np.ptp(points, axis=0).max() < options.speck_size_px:
             continue
         contours.append(_fit(points, options))
     return contours
@@ -60,7 +60,7 @@ def _fit(points: np.ndarray, options: Tracing) -> Contour:
     start = int(turns.argmax())  # a corner, if there is one, is not split
     points, turns = np.roll(points, -start, axis=0), np.roll(turns, -start)
     closed = np.concatenate([points, points[:1]])
-    vertices = _simplify(closed, options.tolerance)
+    vertices = _simplify(closed, options.tolerance_px)
     pieces = _pieces(closed, turns, vertices, options)
     return _join(closed, turns, pieces, options)
 
@@ -130,14 +130,14 @@ def _is_straight(points: np.ndarray, options: Tracing) -> bool:
     centre, direction = _line_through(inner)
     offset = inner - centre
     across = direction[0] * offset[:, 1] - direction[1] * offset[:, 0]
-    if np.abs(across).max() > options.tolerance:
+    if np.abs(across).max() > options.tolerance_px:
         return False
     # A gentle arc is also close to a line, but bends to one side in the middle.
     third = len(across) // 3
     if third < 2:
         return True
     bend = across[third:-third].mean() - np.r_[across[:third], across[-third:]].mean()
-    return abs(bend) < options.tolerance / 3
+    return abs(bend) < options.tolerance_px / 3
 
 
 @dataclass
@@ -172,7 +172,7 @@ def _pieces(
         short = not straight and corner(i) and corner(j)
         short = short and bool(
             _distance_to_line(points[i : j + 1], points[i], points[j]).max()
-            <= options.tolerance
+            <= options.tolerance_px
         )
         pieces.append(_Piece(i, j, straight or short))
     return _without_chamfers(points, pieces)
@@ -265,7 +265,7 @@ def _join(
         inside[0], inside[-1] = first, last
         leaving = _tangent(points, turns, piece.start, lines[index - 1], 1, options)
         arriving = _tangent(points, turns, piece.end, lines[following], -1, options)
-        segments += _fit_curve(inside, leaving, arriving, options.tolerance)
+        segments += _fit_curve(inside, leaving, arriving, options.tolerance_px)
     return joints[0], segments
 
 

@@ -50,7 +50,7 @@ def test_the_template_in_configs_is_what_the_code_writes() -> None:
 
     assert template.read_text(encoding="utf-8") == render_template(
         "my-font", "data/fonts/my-font"
-    ), "refresh it with: uv run python -m hanzigen.cli.template"
+    ), "refresh it with: python -m hanzigen.cli.template"
 
 
 def test_template_names_the_font_in_its_commands() -> None:
@@ -87,7 +87,7 @@ def test_minimal_yaml_uses_defaults(tmp_path: Path) -> None:
     config = load_config(write(tmp_path, MINIMAL))
 
     assert config.font.target == Path("data/fonts/my-font")
-    assert config.generate.charset == ["unicode/core2020"]
+    assert config.generate.charset == ["data/charsets/unicode/core2020"]
     assert config.data.img_size == 512
     assert config.ldm.batch_size == 16
     assert config.generate.batch_size == 16
@@ -133,11 +133,14 @@ def test_charset_accepts_a_custom_file(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("jp", ["jp"]),
-        ("[jp/jis/l1, jp/joyo]", ["jp/jis/l1", "jp/joyo"]),
+        ("data/charsets/jp", ["data/charsets/jp"]),
+        (
+            "[data/charsets/jp/joyo, data/charsets/kr]",
+            ["data/charsets/jp/joyo", "data/charsets/kr"],
+        ),
     ],
 )
-def test_charset_takes_one_name_or_a_list(
+def test_charset_takes_one_path_or_a_list(
     tmp_path: Path, text: str, expected: list[str]
 ) -> None:
     yaml_text = MINIMAL + f"generate:\n  charset: {text}\n"
@@ -155,11 +158,14 @@ def test_charset_takes_one_name_or_a_list(
         (MINIMAL + "ldm:\n  batch_size: -5\n", "ldm.batch_size"),
         (MINIMAL + "ldm:\n  lr: 0\n", "ldm.lr"),
         (MINIMAL + "data:\n  split_ratios: [0.9, 0.9]\n", "data.split_ratios"),
-        (MINIMAL + "generate:\n  charset: nope\n", "generate.charset"),
-        (MINIMAL + "generate:\n  charset: [jp, nope]\n", "generate.charset"),
+        (MINIMAL + "generate:\n  charset: jp\n", "generate.charset"),
         (MINIMAL + "generate:\n  charset: []\n", "generate.charset"),
         (MINIMAL + "generate:\n  charset: nope.txt\n", "generate.charset"),
-        ("name: mlflow\nfont:\n  target: a\n", "name"),
+        (MINIMAL + "generate:\n  charset: README.md\n", "not a .txt list"),
+        (MINIMAL + "charset: data/charsets/jp\n", "charset"),
+        (MINIMAL + "evaluate:\n  splits: [val]\n", "evaluate.splits"),
+        (MINIMAL + "seed: 1\n", "seed"),
+        (MINIMAL + "data:\n  vertical_center: 0\n", "data.vertical_center"),
         (MINIMAL + "hardware:\n  gpus: [0, 0]\n", "hardware.gpus"),
         (MINIMAL + "hardware:\n  gpus: []\n", "hardware.gpus"),
         (MINIMAL + "hardware:\n  gpus: [0, 1, 2]\n", "vqvae.batch_size"),

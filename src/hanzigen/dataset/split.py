@@ -3,7 +3,7 @@
 import random
 from collections import defaultdict
 
-from hanzigen.charsets.registry import canonical, read_charset
+from hanzigen.charsets import canonical, read_charset
 from hanzigen.files import read_json, write_json, written_whole
 from hanzigen.paths import RunPaths
 

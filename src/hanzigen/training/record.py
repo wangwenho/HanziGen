@@ -12,7 +12,7 @@ from hanzigen.files import read_json, write_json
 from hanzigen.fonts.jigmo import check_reference
 from hanzigen.fonts.stack import FontStack
 from hanzigen.models.architecture import read_architecture
-from hanzigen.paths import MODEL_FOLDERS, RunPaths, StagePaths
+from hanzigen.paths import RunPaths, StagePaths
 
 # Changing any of these makes a trained model meaningless.
 SHARED = (
@@ -20,32 +20,33 @@ SHARED = (
     "font.reference",
     "data.img_size",
     "data.padding",
-    "data.vertical_center",
     "data.split_ratios",
     "data.split_seed",
 )
-# Settings of a stage that do not change its result. `architecture` is a name or
-# a path: what the architecture says is compared instead.
-FREE = ("architecture", "sample_every")
+# Settings of a stage that do not change its result.
+FREE = ("preview_every", "score_batch_size")
 # What has to be as it was in training for the model to make sense.
 TRAINED_WITH = (
     "font.target",
     "font.reference",
     "data.img_size",
     "data.padding",
-    "data.vertical_center",
     "font_files",
+    "ldm.timesteps",
+    "ldm.beta_start",
+    "ldm.beta_end",
 )
 
 
 def make_record(config: Config, stage: str, **extra: Any) -> dict[str, Any]:
-    """The settings of `config`, the content of the files it points to for
-    `stage`, and anything else that must not change."""
-    architecture = read_architecture(
-        getattr(config, stage).architecture, MODEL_FOLDERS[stage]
-    )
-    files = {"architecture": architecture, "font_files": font_files(config)}
-    return config.model_dump(mode="json") | files | extra
+    """The settings `stage` is trained with, the architecture of its model, the
+    fingerprints of its fonts, and anything else that must not change."""
+    settings = config.model_dump(mode="json", include={"name", "font", "data", stage})
+    files = {
+        "architecture": read_architecture(stage),
+        "font_files": font_files(config),
+    }
+    return settings | files | extra
 
 
 def font_files(config: Config) -> dict[str, str]:
@@ -62,6 +63,28 @@ def font_files(config: Config) -> dict[str, str]:
 def vqvae_fingerprint(stage: StagePaths) -> str:
     """Of the weights and the latent spread a U-Net is trained with."""
     return fingerprint(stage.weights, stage.latent)
+
+
+def model_fingerprints(paths: RunPaths) -> dict[str, str]:
+    """What tells which model drew the glyphs."""
+    return {
+        "unet_sha256": fingerprint(paths.stage("ldm").weights),
+        "vqvae_sha256": vqvae_fingerprint(paths.stage("vqvae")),
+    }
+
+
+def check_glyphs(paths: RunPaths) -> None:
+    """Raise unless the glyphs in `glyphs/` were drawn by the model in `model/`."""
+    record = paths.generation_record
+    if not record.is_file():
+        raise FileNotFoundError(
+            f"no record of the model that drew {paths.glyphs_dir}. Run generate first."
+        )
+    if read_json(record) != model_fingerprints(paths):
+        raise ValueError(
+            f"the glyphs in {paths.glyphs_dir} were drawn by another model than "
+            f"{paths.model_dir}. Delete {paths.glyphs_dir} and draw them again."
+        )
 
 
 def save_record(record: dict[str, Any], path: Path) -> None:

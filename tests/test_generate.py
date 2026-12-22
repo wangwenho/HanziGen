@@ -79,7 +79,6 @@ def test_only_the_model_folder_is_needed(trained: Path) -> None:
 @pytest.mark.parametrize(
     ("flags", "message"),
     [
-        (("--generate.sample-steps", "3"), "sample_steps is 3"),
         (("--data.padding", "0.2"), "data.padding is 0.2"),
     ],
 )
@@ -93,6 +92,19 @@ def test_changed_settings_are_refused(
 
     assert run("generate", trained, *flags) == 1
     assert message in capsys.readouterr().err
+
+
+def test_a_deleted_glyph_is_drawn_again_with_another_seed(trained: Path) -> None:
+    assert run("generate", trained) == 0
+    png = Path("outputs/demo/glyphs/png/U+767E.png")
+    before = png.read_bytes()
+
+    assert run("generate", trained, "--generate.seed", "1") == 0
+    assert png.read_bytes() == before  # drawn glyphs are kept
+
+    png.unlink()
+    assert run("generate", trained, "--generate.seed", "1") == 0
+    assert png.is_file()
 
 
 def test_another_vqvae_is_refused(
@@ -125,17 +137,15 @@ def test_the_validation_glyphs_are_scored(
     assert run("evaluate", trained, "--evaluate.sample-steps", "2") == 0
     assert "fewer glyphs than the 2048 features" in capsys.readouterr().out
 
-    output = Path("outputs/demo/eval")
+    output = Path("outputs/demo/evaluate")
     report = json.loads((output / "metrics.json").read_text())
-    for split in ("train", "val"):
-        glyphs = Path(f"outputs/demo/splits/{split}.txt").read_text("utf-8").split()
-        assert report[split]["glyphs"] == len(glyphs)
-        assert set(report[split]["scores"]) == {"lpips", "psnr", "ssim", "fid"}
-        assert report[split]["scores"]["fid"] > 0
-        for folder in ("gen", "gt"):
-            assert len(list((output / split / folder).iterdir())) == len(glyphs)
-    assert not list(output.rglob("worst.png"))
-    # Each is made once, not once per batch or split.
+    glyphs = Path("outputs/demo/splits/val.txt").read_text("utf-8").split()
+    assert report["glyphs"] == len(glyphs)
+    assert set(report["scores"]) == {"lpips", "psnr", "ssim", "fid"}
+    assert report["scores"]["fid"] > 0
+    for folder in ("gen", "gt"):
+        assert len(list((output / folder).iterdir())) == len(glyphs)
+    # Each is made once, not once per batch.
     assert FakeLpips.built == FakeFid.built == 1
 
 

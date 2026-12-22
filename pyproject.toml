@@ -30,11 +30,13 @@ dev = [
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]
-# PyTorch builds, pick one. cu130 is installed by default.
-#   default (cu130):  uv sync
-#   GTX 900 / 10:     uv sync --no-group cu130 --group cu126
-#   no GPU:           uv sync --no-group cu130 --group cpu
-# With cu126 or cpu, use `uv run --no-sync`, or uv switches back to cu130.
+# PyTorch builds: pick one when you install. cu130 is the default.
+#   RTX, GTX 16:    uv sync
+#   GTX 900 / 10:   uv sync --no-group cu130 --group cu126
+#   no NVIDIA GPU:  uv sync --no-group cu130 --group cpu
+# Then, whichever the build, activate the environment and run `hanzigen`:
+#   source .venv/bin/activate        (Windows: .venv\Scripts\activate)
+# Not `uv run`: with cu126 or cpu it would switch PyTorch back to cu130.
 # https://docs.astral.sh/uv/guides/integration/pytorch/
 cpu = ["torch~=2.14.1", "torchvision~=0.29.1"]
 cu126 = ["torch~=2.14.1", "torchvision~=0.29.1"]

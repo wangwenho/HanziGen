@@ -25,13 +25,13 @@ from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
-from hanzigen.charsets.registry import han_codepoints
+from hanzigen.charsets import han_codepoints, load_charset
 from hanzigen.config import Config
 from hanzigen.files import remove_unfinished, written_whole
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 from hanzigen.paths import RunPaths
-from hanzigen.training.record import check_model
+from hanzigen.training.record import check_glyphs, check_model
 
 MAX_GLYPHS = 65535  # the most glyphs a TrueType font can hold
 FAMILY_SUFFIX = "HanziGen"  # after the family name of the target font
@@ -62,12 +62,21 @@ def packageable_font(fonts: FontStack) -> Path:
 def package(config: Config) -> None:
     check_model(config)
     paths = RunPaths(config.name)
-    outlines = {
+    traced = {
         int(svg.stem.removeprefix("U+"), base=16): svg
         for svg in sorted(paths.svg_dir.glob("U+*.svg"))
     }
+    # The folder may hold glyphs of an earlier charset, which are not wanted.
+    charset = set(load_charset(*config.generate.charset))
+    outlines = {c: svg for c, svg in traced.items() if c in charset}
     if not outlines:
-        raise FileNotFoundError(f"no outlines in {paths.svg_dir}. Run vectorize first.")
+        raise FileNotFoundError(
+            f"no outlines of the charset in {paths.svg_dir}. Run generate and "
+            "vectorize first."
+        )
+    check_glyphs(paths)
+    if len(traced) > len(outlines):
+        print(f"{len(traced) - len(outlines):,} outlines left out: not in the charset")
     fonts = FontStack(config.font.target)
     base = packageable_font(fonts)
     with TTFont(base) as font:
@@ -75,9 +84,7 @@ def package(config: Config) -> None:
         metrics = _read_metrics(font)
 
     new = [c for c in outlines if fonts.glyph(c) is None]
-    renderer = GlyphRenderer(
-        fonts, config.data.img_size, config.data.padding, config.data.vertical_center
-    )
+    renderer = GlyphRenderer(fonts, config.data.img_size, config.data.padding)
     to_font = _pixels_to_font(renderer, fonts, metrics.advance)
 
     volumes = _split(sorted(new), MAX_GLYPHS - glyph_count, MAX_GLYPHS - 1)
@@ -97,7 +104,7 @@ def package(config: Config) -> None:
             outlines,
             to_font,
             metrics,
-            config.package.curve_error,
+            config.package.curve_error_units,
         )
         _rename(font, config.package.family_name.strip(), index)
         with written_whole(path) as partial:

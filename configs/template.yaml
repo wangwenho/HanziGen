@@ -1,11 +1,15 @@
 # Settings of my-font: every one, with what it does and its default. A line you
 # delete falls back to its default. Only `name` and `font.target` are required.
+# Run every command in the HanziGen folder, where relative paths start, with the
+# environment active: source .venv/bin/activate (Windows: .venv\Scripts\activate)
 #
-#   uv run hanzigen analyze --config configs/my-font.yaml   what the font is missing
-#   uv run hanzigen run --config configs/my-font.yaml       everything, to the font
+#   hanzigen init data/fonts/my-font
+#       writes a file like this
+#   hanzigen analyze --config configs/my-font.yaml   what the font is missing
+#   hanzigen run --config configs/my-font.yaml       everything, to the font
 #
 # `run` is these steps, which can also be run one by one with the same --config.
-# Each reads its own section below, and `font`, `data` and `hardware`:
+# Each reads its own section below, and the settings they share:
 #
 #   train-vqvae  train-ldm  generate  vectorize  package
 #
@@ -15,9 +19,11 @@
 #
 # Training that stops early continues when you run the same command again. A
 # finished stage is skipped. To train it differently, use another `name`.
+# The curves and preview images of the training:
+#
+#   mlflow ui --backend-store-uri sqlite:///mlflow/mlflow.db
 
-# Required. Names the output folder, outputs/<name>/. Not `mlflow`: that folder
-# keeps the experiment tracking of all names.
+# Required. Names the output folder, outputs/<name>/, and the MLflow experiment.
 name: my-font
 
 # The fonts.
@@ -30,15 +36,12 @@ font:
 
 # Glyph images used for training.
 data:
-  # Width and height of the glyph images, in pixels.
+  # Width and height of the glyph images, in pixels: a multiple of 64 with the
+  # models as they are.
   img_size: 512
   # Margin around the em box, as a fraction of its size. Training tells you if
   # it is too small for your font.
   padding: 0.1
-  # Height of your font, in font units, to place in the middle of the image.
-  # null uses the middle of the typographic ascender and descender. Set it only
-  # if glyphs come out too high or too low.
-  vertical_center: null
   # Share of characters used for training and for validation. Must add up to 1.
   split_ratios: [0.8, 0.2]
   # Fixes which characters go to training and which to validation.
@@ -65,9 +68,6 @@ hardware:
 
 # Stage 1: learns to compress and restore glyph images.
 vqvae:
-  # `default`, or the path of a diffusers JSON file of yours to try another
-  # architecture.
-  architecture: default
   # Glyphs per step. Lower it if you run out of GPU memory.
   batch_size: 8
   # Passes over the training glyphs.
@@ -80,10 +80,11 @@ vqvae:
   # bf16-mixed saves GPU memory. Use 32-true if your GPU does not support it.
   # 16-mixed can make the VQ-VAE diverge.
   precision: bf16-mixed
-  # Save a grid of sample glyphs every this many epochs. It shows as many glyphs
-  # as `batch_size`, the same ones every time.
-  sample_every: 5
-  # Fixes the initial weights, the order of the data and the noise.
+  # Save a preview grid of glyphs every this many epochs. It shows as many
+  # glyphs as `batch_size`, the same ones every time.
+  preview_every: 10
+  # Fixes the initial weights, the order of the data and the noise of this
+  # stage.
   seed: 2027
   # The learning rate falls from `lr` to this over all epochs, along a cosine.
   min_lr: 1.0e-06
@@ -92,9 +93,6 @@ vqvae:
 
 # Stage 2: learns to draw characters in the style of your font.
 ldm:
-  # `default`, or the path of a diffusers JSON file of yours to try another
-  # architecture.
-  architecture: default
   # Glyphs per step. Lower it if you run out of GPU memory.
   batch_size: 16
   # Passes over the training glyphs.
@@ -106,7 +104,7 @@ ldm:
   score_every: 10
   # Validation glyphs drawn at once when scoring. Only affects speed and memory.
   score_batch_size: 16
-  # DDIM steps of the sample grids and of the score.
+  # DDIM steps of the preview grids and of the score.
   sample_steps: 50
   # Steps of the noising process that the U-Net learns to undo.
   timesteps: 1000
@@ -118,10 +116,11 @@ ldm:
   # bf16-mixed saves GPU memory. Use 32-true if your GPU does not support it.
   # 16-mixed can make the VQ-VAE diverge.
   precision: bf16-mixed
-  # Save a grid of sample glyphs every this many epochs. It shows as many glyphs
-  # as `batch_size`, the same ones every time.
-  sample_every: 5
-  # Fixes the initial weights, the order of the data and the noise.
+  # Save a preview grid of glyphs every this many epochs. It shows as many
+  # glyphs as `batch_size`, the same ones every time.
+  preview_every: 10
+  # Fixes the initial weights, the order of the data and the noise of this
+  # stage.
   seed: 2027
   # The learning rate falls from `lr` to this over all epochs, along a cosine.
   min_lr: 1.0e-06
@@ -130,25 +129,27 @@ ldm:
 
 # Drawing the missing characters.
 generate:
-  # Which characters your font should have; the missing ones are drawn. You can
-  # decide after running `hanzigen analyze`, which shows what is missing from
-  # each. This does not affect training. A name without a file extension is
-  # built in; a path ending in .txt is your own list, one character per line.
-  # Several can be combined, for example [jp/jis/l1, my-chars.txt].
+  # The characters your font should have: the missing ones are drawn and added
+  # to the font. Each item is a list (a .txt file, one character per line) or a
+  # folder, which stands for every list in it. The built-in lists are in
+  # data/charsets/; put your own in data/charsets/custom/. It does not affect
+  # training, so you can change it at any time, and glyphs already drawn are
+  # reused. `hanzigen analyze` shows what is missing from each list.
   #
-  #   unicode/core2020      common characters across all regions
-  #   unicode/unihan        every Chinese character in Unicode
-  #   unicode/unihan/basic  one Unicode block: basic, ext_a ... ext_j, compat,
-  #                         compat_supp
-  #   tw  cn  hk  jp  kr    everything used in one region
-  #   tw/jf7000/base        justfont's 6,373 characters for Taiwan
-  #   jp/jis  jp/jis/l1     a single standard, or one of its levels
-  charset: [unicode/core2020]
+  #   data/charsets/unicode/core2020      common characters across all regions
+  #   data/charsets/unicode/unihan        every Chinese character in Unicode
+  #   data/charsets/tw  cn  hk  jp  kr    everything used in one region
+  #   data/charsets/tw/jf7000/base.txt    justfont's 6,373 characters for Taiwan
+  #   data/charsets/jp/jis/l1.txt         one level of a standard
+  #   data/charsets/custom/test           ten characters to try things with
+  charset: [data/charsets/unicode/core2020]
   # Glyphs drawn at once. Only affects speed and memory.
   batch_size: 16
   # DDIM steps. More are slower and may look better.
   sample_steps: 50
-  # Fixes the noise each glyph starts from.
+  # Fixes the noise each glyph starts from. Glyphs already drawn are kept: to
+  # draw one again, delete its PNG (U+<code point>.png in outputs/<name>/glyphs/
+  # png/), change this seed and run again.
   seed: 2027
 
 # Tracing the drawn glyphs into outlines. Lengths are in pixels of the image.
@@ -156,11 +157,11 @@ vectorize:
   # Grey level (1-255) below which a pixel is ink. Higher makes strokes bolder.
   threshold: 128
   # Drop specks smaller than this many pixels across.
-  speck_size: 4.0
+  speck_size_px: 4.0
   # Largest distance, in pixels, of an outline from the edge in the image.
   # Larger gives smoother outlines with fewer points; smaller follows the image
   # more closely and keeps more of its unevenness.
-  tolerance: 0.5
+  tolerance_px: 0.5
 
 # Writing the new font.
 package:
@@ -169,19 +170,18 @@ package:
   family_name: ''
   # Largest distance, in font units, between a traced curve and the TrueType
   # one. Smaller follows the outline more closely and makes a larger file.
-  curve_error: 1.0
+  curve_error_units: 1.0
 
-# Scoring the model (`evaluate`; not needed to make a font).
+# Scoring the model on the validation glyphs (`evaluate`; not needed to make a
+# font).
 evaluate:
-  # Which glyphs to score, each reported on its own: train, val.
-  splits: [train, val]
   # Glyphs drawn at once. Only affects speed and memory.
   batch_size: 16
   # DDIM steps.
   sample_steps: 50
-  # Fixes the noise each glyph starts from. 0 is the noise the scores of the
-  # training start from, so the scores agree.
-  seed: 0
+  # Fixes the noise each glyph starts from. With the default, and the
+  # `sample_steps` of `ldm`, the LPIPS agrees with the one of the training.
+  seed: 2027
   # Size of the Inception features of the FID. 2048 is the usual FID, which
   # needs thousands of glyphs; with fewer, a smaller size is steadier. Compare
   # FIDs only when this and the glyphs are the same.

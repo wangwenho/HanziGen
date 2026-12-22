@@ -19,7 +19,7 @@ def check_reference(path: Path) -> None:
     """Explain how to get Jigmo if it is the configured reference but missing."""
     if path == DEFAULT_DIR and not path.exists():
         raise FileNotFoundError(
-            f"Jigmo is not in {path}. Download it with: uv run hanzigen fetch"
+            f"Jigmo is not in {path}. Download it with: hanzigen fetch"
         )
 
 

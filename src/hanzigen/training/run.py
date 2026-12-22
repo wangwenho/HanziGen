@@ -6,6 +6,8 @@ import lightning as L
 from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import MLFlowLogger
 from lightning.pytorch.trainer.states import TrainerStatus
+from mlflow import MlflowClient
+from mlflow.exceptions import MlflowException
 from torch.utils.data import DataLoader, default_collate
 
 from hanzigen import hardware
@@ -13,6 +15,7 @@ from hanzigen.config import Config, TrainConfig
 from hanzigen.dataset.datamodule import GlyphDataModule
 from hanzigen.dataset.pairs import GlyphPairDataset
 from hanzigen.dataset.split import load_or_create_splits
+from hanzigen.files import read_json
 from hanzigen.fonts.coverage import drawable_han, training_codepoints
 from hanzigen.fonts.jigmo import check_reference
 from hanzigen.fonts.render import GlyphRenderer
@@ -28,7 +31,8 @@ from hanzigen.paths import MLFLOW_ARTIFACTS, MLFLOW_URI, RunPaths, StagePaths
 from hanzigen.training.callbacks import (
     ExportBest,
     FastMatmul,
-    SampleImages,
+    PreviewImages,
+    SeedEachEpoch,
     StopOnDivergence,
 )
 from hanzigen.training.ldm import LDMModule
@@ -55,7 +59,7 @@ def train_vqvae(config: Config) -> None:
 
     L.seed_everything(config.vqvae.seed, workers=True)
     module = VQVAEModule(
-        build_vqvae(config.vqvae.architecture, config.vqvae.commitment_cost),
+        build_vqvae(config.vqvae.commitment_cost),
         lr=config.vqvae.lr,
         min_lr=config.vqvae.min_lr,
         epochs=config.vqvae.epochs,
@@ -100,7 +104,7 @@ def train_ldm(config: Config) -> None:
     vqvae = load_vqvae(vqvae_stage.model)
     module = LDMModule(
         vqvae,
-        build_unet(ldm.architecture, vqvae.config["latent_channels"]),
+        build_unet(vqvae.config["latent_channels"]),
         build_scheduler(ldm.timesteps, ldm.beta_start, ldm.beta_end),
         LatentStats.load(vqvae_stage.latent),
         # Every validation glyph, rendered again at each score.
@@ -154,9 +158,7 @@ def _load_data(config: Config, train: TrainConfig, paths: RunPaths) -> GlyphData
     )
     print(f"{len(train_set):,} characters to train on, {len(val_set):,} to validate")
 
-    target_renderer = GlyphRenderer(
-        target, data.img_size, data.padding, data.vertical_center
-    )
+    target_renderer = GlyphRenderer(target, data.img_size, data.padding)
     reference_renderer = GlyphRenderer(reference, data.img_size, data.padding)
     clipped, needed = target_renderer.find_clipped(codepoints)
     if clipped:
@@ -171,6 +173,7 @@ def _load_data(config: Config, train: TrainConfig, paths: RunPaths) -> GlyphData
         GlyphPairDataset(val_set, target_renderer, reference_renderer),
         batch_size=hardware.batch_per_process(train.batch_size, config.hardware),
         num_workers=config.hardware.num_workers,
+        seed=train.seed,
     )
 
 
@@ -184,15 +187,7 @@ def _fit(
     metric: str,
 ) -> None:
     resume = stage.checkpoint.is_file()
-    save_record(record, stage.started)
-    MLFLOW_ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    logger = MLFlowLogger(
-        experiment_name="hanzigen",
-        run_name=f"{config.name}-{stage.work.name}",
-        tracking_uri=MLFLOW_URI,
-        artifact_location=MLFLOW_ARTIFACTS.resolve().as_uri(),
-    )
-    logger.log_hyperparams(config.model_dump(mode="json"))
+    logger = _start_logging(config.name, record, stage, resume)
     export = ExportBest(metric, module.export, stage.model)
     trainer = L.Trainer(
         **hardware.trainer_options(config.hardware),
@@ -205,10 +200,11 @@ def _fit(
         log_every_n_steps=10,
         callbacks=[
             FastMatmul(),
+            SeedEachEpoch(train.seed),
             StopOnDivergence(),
             export,
-            SampleImages(
-                data.preview(train.batch_size), stage.samples, train.sample_every
+            PreviewImages(
+                data.preview(train.batch_size), stage.previews, train.preview_every
             ),
             # Keeps one file, `last.ckpt`, with everything needed to resume.
             ModelCheckpoint(
@@ -236,3 +232,30 @@ def _fit(
         export.export(export.directory)
     if not stage.model.is_dir():
         raise RuntimeError(f"training finished but {metric} never gave a usable value")
+
+
+def _start_logging(
+    name: str, record: dict[str, Any], stage: StagePaths, resume: bool
+) -> MLFlowLogger:
+    """Log to the experiment `name`, in a run named after the stage, and save the
+    record of the training that starts. A training that continues keeps its run."""
+    MLFLOW_ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    run_id = read_json(stage.started).get("mlflow_run_id") if resume else None
+    if run_id is not None:
+        try:
+            MlflowClient(MLFLOW_URI).get_run(run_id)
+        except MlflowException:  # the tracking folder was deleted
+            run_id = None
+    logger = MLFlowLogger(
+        experiment_name=name,
+        run_name=stage.work.name,
+        run_id=run_id,
+        tracking_uri=MLFLOW_URI,
+        artifact_location=MLFLOW_ARTIFACTS.resolve().as_uri(),
+    )
+    # A run that continues has them already, and MLflow refuses to change one.
+    if run_id is None:
+        logger.log_hyperparams(record)
+    save_record(record | {"mlflow_run_id": logger.run_id}, stage.started)
+    print(f"Curves: mlflow ui --backend-store-uri {MLFLOW_URI}")
+    return logger

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from hanzigen.cli import COMMANDS, main, parse_args
+from hanzigen.cli import COMMANDS, app, main, parse_args
 from hanzigen.config import Config
 
 
@@ -57,6 +57,23 @@ def test_help_lists_every_command(capsys: pytest.CaptureFixture[str]) -> None:
 
     output = capsys.readouterr().out
     assert all(command in output for command in COMMANDS)
+
+
+def test_commands_run_in_the_project_folder_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The real check, which the other tests replace.
+    monkeypatch.undo()
+    monkeypatch.chdir(tmp_path)
+
+    assert run_and_exit(["fetch"]) == 2
+    assert f"cd {app.PROJECT_DIR}" in capsys.readouterr().err
+    assert run_and_exit(["train-ldm", "--help"]) == 0
+
+    monkeypatch.chdir(app.PROJECT_DIR)
+    assert parse_args(["fetch"]) == ("fetch", None)
 
 
 def test_command_help_lists_flags(capsys: pytest.CaptureFixture[str]) -> None:

@@ -46,10 +46,10 @@ def test_both_stages_train_on_two_processes(
     output = Path("outputs/demo")
     for stage in ("vqvae", "ldm"):
         assert (output / "train" / stage / "last.ckpt").is_file()
-        assert (output / "train" / stage / "samples" / "epoch_0001.png").is_file()
+        assert (output / "train" / stage / "previews" / "epoch_0001.png").is_file()
         assert not list((output / "train" / stage).glob("*.ckpt.part"))
     assert isinstance(
-        UNet2DModel.from_pretrained(output / "model" / "unet"), UNet2DModel
+        UNet2DModel.from_pretrained(output / "model" / "ldm"), UNet2DModel
     )
     assert load_vqvae(output / "model" / "vqvae") is not None
 

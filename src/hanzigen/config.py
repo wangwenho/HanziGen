@@ -21,9 +21,9 @@ from pydantic import (
     model_validator,
 )
 
-from hanzigen.charsets.registry import PRESETS
-from hanzigen.models.architecture import BUILT_IN as BUILT_IN_ARCHITECTURE
-from hanzigen.paths import RESERVED_NAMES
+from hanzigen.charsets import CHARSETS_DIR, lists_in
+from hanzigen.models.architecture import size_step
+from hanzigen.seeds import SCORE_SEED
 
 
 class Section(BaseModel):
@@ -41,18 +41,26 @@ class FontConfig(Section):
 
 class DataConfig(Section):
     img_size: PositiveInt = 512
-    """Width and height of the glyph images, in pixels."""
+    """Width and height of the glyph images, in pixels: a multiple of 64 with the
+    models as they are."""
     padding: NonNegativeFloat = 0.10
     """Margin around the em box, as a fraction of its size. Training tells you if
     it is too small for your font."""
-    vertical_center: float | None = None
-    """Height of your font, in font units, to place in the middle of the image.
-    null uses the middle of the typographic ascender and descender. Set it only if
-    glyphs come out too high or too low."""
     split_ratios: tuple[PositiveFloat, PositiveFloat] = (0.8, 0.2)
     """Share of characters used for training and for validation. Must add up to 1."""
     split_seed: int = 2027
     """Fixes which characters go to training and which to validation."""
+
+    @field_validator("img_size")
+    @classmethod
+    def _the_models_can_halve_it(cls, value: int) -> int:
+        step = size_step()
+        if value % step:
+            raise ValueError(
+                f"img_size must be a multiple of {step}, which the models halve "
+                f"it by, got {value}"
+            )
+        return value
 
     @field_validator("split_ratios")
     @classmethod
@@ -97,37 +105,25 @@ class TrainConfig(Section):
     """What both training stages have in common. Each stage lists its own fields
     first, so the stage-specific ones are documented where their defaults are."""
 
-    architecture: str
     batch_size: PositiveInt
     epochs: PositiveInt
     lr: PositiveFloat
     precision: Literal["16-mixed", "bf16-mixed", "32-true"] = "bf16-mixed"
     """bf16-mixed saves GPU memory. Use 32-true if your GPU does not support it.
     16-mixed can make the VQ-VAE diverge."""
-    sample_every: PositiveInt = 5
-    """Save a grid of sample glyphs every this many epochs. It shows as many
+    preview_every: PositiveInt = 10
+    """Save a preview grid of glyphs every this many epochs. It shows as many
     glyphs as `batch_size`, the same ones every time."""
     seed: int = 2027
-    """Fixes the initial weights, the order of the data and the noise."""
+    """Fixes the initial weights, the order of the data and the noise of this
+    stage."""
     min_lr: PositiveFloat = 1e-6
     """The learning rate falls from `lr` to this over all epochs, along a cosine."""
     grad_clip: NonNegativeFloat = 1.0
     """Gradients with a larger norm are scaled down to it. 0 never clips."""
 
-    @field_validator("architecture")
-    @classmethod
-    def _built_in_or_a_file(cls, value: str) -> str:
-        if value != BUILT_IN_ARCHITECTURE and not Path(value).is_file():
-            raise ValueError(
-                f"{value!r} is not `{BUILT_IN_ARCHITECTURE}` or a JSON file of yours"
-            )
-        return value
-
 
 class VQVAEConfig(TrainConfig):
-    architecture: str = BUILT_IN_ARCHITECTURE
-    """`default`, or the path of a diffusers JSON file of yours to try another
-    architecture."""
     batch_size: PositiveInt = 8
     """Glyphs per step. Lower it if you run out of GPU memory."""
     epochs: PositiveInt = 100
@@ -140,9 +136,6 @@ class VQVAEConfig(TrainConfig):
 
 
 class LDMConfig(TrainConfig):
-    architecture: str = BUILT_IN_ARCHITECTURE
-    """`default`, or the path of a diffusers JSON file of yours to try another
-    architecture."""
     batch_size: PositiveInt = 16
     """Glyphs per step. Lower it if you run out of GPU memory."""
     epochs: PositiveInt = 200
@@ -155,7 +148,7 @@ class LDMConfig(TrainConfig):
     score_batch_size: PositiveInt = 16
     """Validation glyphs drawn at once when scoring. Only affects speed and memory."""
     sample_steps: PositiveInt = 50
-    """DDIM steps of the sample grids and of the score."""
+    """DDIM steps of the preview grids and of the score."""
     timesteps: PositiveInt = 1000
     """Steps of the noising process that the U-Net learns to undo."""
     beta_start: PositiveFloat = 0.00085
@@ -172,72 +165,63 @@ class LDMConfig(TrainConfig):
 
 
 class GenerateConfig(Section):
-    charset: Annotated[list[str], Field(min_length=1)] = ["unicode/core2020"]
-    """Which characters your font should have; the missing ones are drawn. You can
-    decide after running `hanzigen analyze`, which shows what is missing from
-    each. This does not affect training. A name without a file extension is built
-    in; a path ending in .txt is your own list, one character per line. Several
-    can be combined, for example [jp/jis/l1, my-chars.txt].
+    charset: Annotated[list[str], Field(min_length=1)] = [
+        f"{CHARSETS_DIR}/unicode/core2020"
+    ]
+    """The characters your font should have: the missing ones are drawn and added
+    to the font. Each item is a list (a .txt file, one character per line) or a
+    folder, which stands for every list in it. The built-in lists are in
+    data/charsets/; put your own in data/charsets/custom/. It does not affect
+    training, so you can change it at any time, and glyphs already drawn are
+    reused. `hanzigen analyze` shows what is missing from each list.
 
-      unicode/core2020      common characters across all regions
-      unicode/unihan        every Chinese character in Unicode
-      unicode/unihan/basic  one Unicode block: basic, ext_a ... ext_j, compat,
-                            compat_supp
-      tw  cn  hk  jp  kr    everything used in one region
-      tw/jf7000/base        justfont's 6,373 characters for Taiwan
-      jp/jis  jp/jis/l1     a single standard, or one of its levels"""
+      data/charsets/unicode/core2020      common characters across all regions
+      data/charsets/unicode/unihan        every Chinese character in Unicode
+      data/charsets/tw  cn  hk  jp  kr    everything used in one region
+      data/charsets/tw/jf7000/base.txt    justfont's 6,373 characters for Taiwan
+      data/charsets/jp/jis/l1.txt         one level of a standard
+      data/charsets/custom/test           ten characters to try things with"""
     batch_size: PositiveInt = 16
     """Glyphs drawn at once. Only affects speed and memory."""
     sample_steps: PositiveInt = 50
     """DDIM steps. More are slower and may look better."""
     seed: int = 2027
-    """Fixes the noise each glyph starts from."""
+    """Fixes the noise each glyph starts from. Glyphs already drawn are kept: to
+    draw one again, delete its PNG (U+<code point>.png in outputs/<name>/glyphs/
+    png/), change this seed and run again."""
 
     @field_validator("charset", mode="before", json_schema_input_type=str | list[str])
     @classmethod
-    def _allow_a_single_name(cls, value: object) -> object:
+    def _allow_a_single_path(cls, value: object) -> object:
         return [value] if isinstance(value, str) else value
 
     @field_validator("charset")
     @classmethod
-    def _presets_or_files(cls, value: list[str]) -> list[str]:
+    def _lists_or_folders(cls, value: list[str]) -> list[str]:
         for item in value:
-            if Path(item).suffix:
-                if not Path(item).is_file():
-                    raise ValueError(f"{item!r} is not a file")
-            elif item not in PRESETS:
-                raise ValueError(
-                    f"{item!r} is not a built-in charset such as jp, jp/jis or "
-                    "jp/jis/l1 (`hanzigen analyze` lists them all). Your own list "
-                    "is a path that ends in .txt"
-                )
+            lists_in(item)  # raises if there is no list
         return value
 
 
 class VectorizeConfig(Section):
     threshold: Annotated[int, Field(ge=1, le=255)] = 128
     """Grey level (1-255) below which a pixel is ink. Higher makes strokes bolder."""
-    speck_size: NonNegativeFloat = 4
+    speck_size_px: NonNegativeFloat = 4
     """Drop specks smaller than this many pixels across."""
-    tolerance: PositiveFloat = 0.5
+    tolerance_px: PositiveFloat = 0.5
     """Largest distance, in pixels, of an outline from the edge in the image.
     Larger gives smoother outlines with fewer points; smaller follows the image
     more closely and keeps more of its unevenness."""
 
 
 class EvaluateConfig(Section):
-    splits: Annotated[list[Literal["train", "val"]], Field(min_length=1)] = [
-        "train",
-        "val",
-    ]
-    """Which glyphs to score, each reported on its own: train, val."""
     batch_size: PositiveInt = 16
     """Glyphs drawn at once. Only affects speed and memory."""
     sample_steps: PositiveInt = 50
     """DDIM steps."""
-    seed: int = 0
-    """Fixes the noise each glyph starts from. 0 is the noise the scores of the
-    training start from, so the scores agree."""
+    seed: int = SCORE_SEED
+    """Fixes the noise each glyph starts from. With the default, and the
+    `sample_steps` of `ldm`, the LPIPS agrees with the one of the training."""
     fid_features: Literal[64, 192, 768, 2048] = 2048
     """Size of the Inception features of the FID. 2048 is the usual FID, which
     needs thousands of glyphs; with fewer, a smaller size is steadier. Compare
@@ -248,15 +232,14 @@ class PackageConfig(Section):
     family_name: str = ""
     """Family name of the new font. Empty: the original name followed by HanziGen.
     Choose another name if the license of the font reserves the original one."""
-    curve_error: PositiveFloat = 1.0
+    curve_error_units: PositiveFloat = 1.0
     """Largest distance, in font units, between a traced curve and the TrueType
     one. Smaller follows the outline more closely and makes a larger file."""
 
 
 class Config(Section):
     name: str = Field(pattern=r"^[^/\\]+$")
-    """Names the output folder, outputs/<name>/. Not `mlflow`: that folder keeps
-    the experiment tracking of all names."""
+    """Names the output folder, outputs/<name>/, and the MLflow experiment."""
     font: FontConfig
     """The fonts."""
     data: DataConfig = Field(default_factory=DataConfig)
@@ -274,14 +257,8 @@ class Config(Section):
     package: PackageConfig = Field(default_factory=PackageConfig)
     """Writing the new font."""
     evaluate: EvaluateConfig = Field(default_factory=EvaluateConfig)
-    """Scoring the model (`evaluate`; not needed to make a font)."""
-
-    @field_validator("name")
-    @classmethod
-    def _not_reserved(cls, value: str) -> str:
-        if value in RESERVED_NAMES:
-            raise ValueError(f"outputs/{value}/ is not for a font. Use another name")
-        return value
+    """Scoring the model on the validation glyphs (`evaluate`; not needed to make
+    a font)."""
 
     @model_validator(mode="after")
     def _batches_split_between_gpus(self) -> Self:

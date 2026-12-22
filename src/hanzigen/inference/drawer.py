@@ -1,24 +1,24 @@
 """The trained model as a function, for `generate` and `evaluate`."""
 
 from collections.abc import Callable
-from typing import cast
 
 import torch
 from diffusers.models.unets.unet_2d import UNet2DModel
-from diffusers.schedulers.scheduling_ddim import DDIMScheduler
 
 from hanzigen import hardware
 from hanzigen.config import Config
 from hanzigen.models import latent
 from hanzigen.models.diffusion import sample
-from hanzigen.models.factory import load_vqvae
+from hanzigen.models.factory import build_scheduler, load_vqvae
 from hanzigen.paths import RunPaths
 
 
 def load_drawer(
     config: Config, steps: int, seed: int
 ) -> Callable[[torch.Tensor, list[int]], torch.Tensor]:
-    """Reference images and their code points in, drawn glyphs in [-1, 1] out."""
+    """Reference images and their code points in, drawn glyphs in [-1, 1] out.
+    `check_model` has to have passed: the noising process is taken from
+    `config`."""
     paths = RunPaths(config.name)
     vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
     hardware.select_gpu(config.hardware)
@@ -29,9 +29,8 @@ def load_drawer(
         .to(device)
         .eval()
     )
-    scheduler = cast(
-        "DDIMScheduler", DDIMScheduler.from_pretrained(paths.scheduler_dir)
-    )
+    ldm = config.ldm
+    scheduler = build_scheduler(ldm.timesteps, ldm.beta_start, ldm.beta_end)
     stats = latent.LatentStats.load(vqvae_stage.latent)
 
     def draw(references: torch.Tensor, codepoints: list[int]) -> torch.Tensor:

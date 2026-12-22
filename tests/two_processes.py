@@ -18,8 +18,9 @@ import lightning as L
 from fakes import FakeLpips
 
 from hanzigen import hardware, metrics
-from hanzigen.cli import main
+from hanzigen.cli import app, main
 from hanzigen.dataset.datamodule import GlyphDataModule
+from hanzigen.models import architecture
 from hanzigen.training import ldm
 from hanzigen.training.vqvae import VQVAEModule
 
@@ -50,8 +51,15 @@ def noting_init(self: GlyphDataModule, *args: object, **kwargs: object) -> None:
     original_init(self, *args, **kwargs)  # ty: ignore[invalid-argument-type]
 
 
+def tiny_models():
+    """The architectures the test wrote next to the config."""
+    return patch.object(architecture, "ARCHITECTURES", Path.cwd() / "architectures")
+
+
 def train_with_fork(config: str) -> int:
     with (
+        patch.object(app, "in_project_dir", lambda: True),
+        tiny_models(),
         patch.object(hardware, "trainer_options", two_cpus("ddp_fork")),
         patch.object(VQVAEModule, "on_train_start", on_train_start, create=True),
         patch.object(ldm.LDMModule, "on_train_start", on_train_start, create=True),
@@ -65,7 +73,11 @@ def train_with_fork(config: str) -> int:
 def train_with_spawn(config: str) -> int:
     """The strategy for GPUs. Its processes start from scratch, so nothing can be
     patched in them: only the first stage, which needs no pretrained network."""
-    with patch.object(hardware, "trainer_options", two_cpus("ddp_spawn")):
+    with (
+        patch.object(app, "in_project_dir", lambda: True),
+        tiny_models(),
+        patch.object(hardware, "trainer_options", two_cpus("ddp_spawn")),
+    ):
         return main(["train-vqvae", "--config", config])
 
 

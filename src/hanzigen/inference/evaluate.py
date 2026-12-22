@@ -1,13 +1,12 @@
-"""Score the model on the glyphs it was trained and validated with.
+"""Score the model on the validation glyphs, which it did not learn from.
 
-For each split of `evaluate.splits` this writes the drawn glyphs to
-`outputs/<name>/eval/<split>/gen/` and the real ones to `gt/`. The scores of all
-splits are in `eval/metrics.json`: LPIPS, PSNR and SSIM of each glyph and their
-mean, and the FID of the drawn glyphs against the real ones. Running it again
-redraws them.
+The drawn glyphs go to `outputs/<name>/evaluate/gen/` and the real ones to
+`gt/`. The scores are in `evaluate/metrics.json`: LPIPS, PSNR and SSIM of each
+glyph and their mean, and the FID of the drawn glyphs against the real ones.
+Running it again redraws them.
 
-The validation glyphs also chose the best U-Net during training, so their scores
-are slightly optimistic; the training glyphs were learned from.
+These glyphs also chose the best U-Net during training, so the scores are
+slightly optimistic.
 """
 
 from collections.abc import Callable
@@ -27,7 +26,7 @@ from torchmetrics.image import (
 from torchvision.transforms.functional import to_pil_image
 
 from hanzigen import metrics
-from hanzigen.charsets.registry import read_charset
+from hanzigen.charsets import read_charset
 from hanzigen.config import Config
 from hanzigen.dataset.pairs import GlyphPairDataset
 from hanzigen.files import write_json, written_whole
@@ -45,12 +44,7 @@ def evaluate(config: Config) -> None:
     paths = RunPaths(config.name)
     data = config.data
     options = config.evaluate
-    target = GlyphRenderer(
-        FontStack(config.font.target),
-        data.img_size,
-        data.padding,
-        data.vertical_center,
-    )
+    target = GlyphRenderer(FontStack(config.font.target), data.img_size, data.padding)
     reference = GlyphRenderer(
         FontStack(config.font.reference), data.img_size, data.padding
     )
@@ -58,32 +52,29 @@ def evaluate(config: Config) -> None:
     lpips = metrics.lpips("none")
     fid = metrics.fid(options.fid_features)
 
-    report: dict[str, object] = options.model_dump(mode="json", exclude={"splits"})
-    for split in dict.fromkeys(options.splits):
-        codepoints = read_charset(paths.split_file(split))
-        dataset = GlyphPairDataset(codepoints, target, reference)
-        scores, fid_score = _score(config, paths, dataset, draw, lpips, fid, split)
-        means = {
-            metric: fmean(score[metric] for score in scores.values())
-            for metric in METRICS
-        }
-        report[split] = {
-            "glyphs": len(scores),
-            "scores": {**means, "fid": fid_score},
-            "per_glyph": {f"U+{c:04X}": s for c, s in scores.items()},
-        }
+    codepoints = read_charset(paths.split_file("val"))
+    dataset = GlyphPairDataset(codepoints, target, reference)
+    scores, fid_score = _score(config, paths, dataset, draw, lpips, fid)
+    means = {
+        metric: fmean(score[metric] for score in scores.values()) for metric in METRICS
+    }
+    report = options.model_dump(mode="json") | {
+        "glyphs": len(scores),
+        "scores": {**means, "fid": fid_score},
+        "per_glyph": {f"U+{c:04X}": s for c, s in scores.items()},
+    }
+    print(
+        f"{len(scores):,} glyphs: LPIPS {means['lpips']:.4f}, PSNR "
+        f"{means['psnr']:.2f}, SSIM {means['ssim']:.4f}, FID {fid_score:.2f}"
+    )
+    if len(scores) < options.fid_features:
         print(
-            f"{split}: {len(scores):,} glyphs, LPIPS {means['lpips']:.4f}, PSNR "
-            f"{means['psnr']:.2f}, SSIM {means['ssim']:.4f}, FID {fid_score:.2f}"
+            f"  The FID comes from fewer glyphs than the {options.fid_features} "
+            "features: compare it only with FIDs of the same glyphs, or lower "
+            "evaluate.fid_features."
         )
-        if len(scores) < options.fid_features:
-            print(
-                f"  The FID of {split} comes from fewer glyphs than the "
-                f"{options.fid_features} features: compare it only with FIDs of "
-                "the same glyphs, or lower evaluate.fid_features."
-            )
     write_json(paths.metrics_file, report)
-    print(f"Results in {paths.eval_dir}")
+    print(f"Results in {paths.evaluate_dir}")
 
 
 def _score(
@@ -93,17 +84,16 @@ def _score(
     draw: Callable[[torch.Tensor, list[int]], torch.Tensor],
     lpips: LearnedPerceptualImagePatchSimilarity,
     fid: FrechetInceptionDistance,
-    split: str,
 ) -> tuple[dict[int, dict[str, float]], float]:
-    """Draw every glyph of `dataset` into the `gen` folder of `split`, save the
-    real ones in `gt`, and score them: each drawn glyph, and the FID of all."""
+    """Draw every glyph of `dataset` into the `gen` folder, save the real ones in
+    `gt`, and score them: each drawn glyph, and the FID of all."""
     loader = DataLoader(
         dataset,
         batch_size=config.evaluate.batch_size,
         num_workers=config.hardware.num_workers,
         collate_fn=default_collate,
     )
-    folders = {kind: paths.eval_images(split, kind) for kind in ("gen", "gt")}
+    folders = {kind: paths.evaluate_images(kind) for kind in ("gen", "gt")}
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
     scores: dict[int, dict[str, float]] = {}
@@ -121,9 +111,8 @@ def _score(
             for kind, image in (("gen", drawn[i]), ("gt", batch["target"][i])):
                 with written_whole(folders[kind] / name) as partial:
                     to_pil_image((image.cpu() + 1) / 2).save(partial, format="PNG")
-        print(f"{split} {len(scores):,}/{len(dataset):,}", flush=True)
+        print(f"{len(scores):,}/{len(dataset):,}", flush=True)
     fid_score = fid.compute().item()
-    fid.reset()
     return scores, fid_score
 
 

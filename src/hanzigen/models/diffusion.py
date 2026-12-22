@@ -24,7 +24,7 @@ def sample(
     reference: torch.Tensor,
     codepoints: list[int],
     steps: int,
-    seed: int = 0,
+    seed: int,
 ) -> torch.Tensor:
     """The latents of the glyphs of `codepoints`: noise made into a glyph in
     `steps` DDIM steps, guided by the latents of the `reference` glyphs."""

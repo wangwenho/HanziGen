@@ -1,13 +1,14 @@
 """Draw the glyphs the target font is missing.
 
 Only `outputs/<name>/model` is read. Glyphs are saved as
-`outputs/<name>/glyphs/png/U+XXXX.png`; existing files are kept.
+`outputs/<name>/glyphs/png/U+XXXX.png`; existing files are kept, so deleting one
+draws it again, with the current `generate` settings.
 """
 
 import torch
 from torchvision.transforms.functional import to_pil_image
 
-from hanzigen.charsets.registry import load_charset
+from hanzigen.charsets import load_charset
 from hanzigen.config import Config
 from hanzigen.dataset.pairs import render_tensor
 from hanzigen.files import remove_unfinished, written_whole
@@ -17,32 +18,28 @@ from hanzigen.fonts.stack import FontStack
 from hanzigen.inference.drawer import load_drawer
 from hanzigen.paths import RunPaths
 from hanzigen.training.record import (
+    check_glyphs,
     check_model,
-    check_record,
-    fingerprint,
+    model_fingerprints,
     save_record,
-    vqvae_fingerprint,
 )
 
 
-def generate(config: Config) -> None:
+def generate(config: Config) -> int:
+    """Draw what is missing from the charset and not drawn yet. Returns how many
+    glyphs the charset adds to the font."""
     check_model(config)
     paths = RunPaths(config.name)
-    vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
 
     target = FontStack(config.font.target)
     reference = FontStack(config.font.reference)
     codepoints, sources = _glyphs_to_draw(config, target, reference)
 
-    _check_output(
-        paths,
-        {
-            "unet_sha256": fingerprint(unet_stage.weights),
-            "vqvae_sha256": vqvae_fingerprint(vqvae_stage),
-            "sample_steps": config.generate.sample_steps,
-            "seed": config.generate.seed,
-        },
-    )
+    # Glyphs of different models never share the folder.
+    if paths.generation_record.is_file():
+        check_glyphs(paths)
+    else:
+        save_record(model_fingerprints(paths), paths.generation_record)
     png = paths.png_dir
     png.mkdir(parents=True, exist_ok=True)
     remove_unfinished(png)
@@ -51,7 +48,7 @@ def generate(config: Config) -> None:
         f"{len(todo):,} glyphs to draw, {len(codepoints) - len(todo):,} already in {png}"
     )
     if not todo:
-        return
+        return len(codepoints)
 
     draw = load_drawer(config, config.generate.sample_steps, config.generate.seed)
     renderer = GlyphRenderer(reference, config.data.img_size, config.data.padding)
@@ -64,6 +61,7 @@ def generate(config: Config) -> None:
                 to_pil_image((glyph + 1) / 2).save(partial, format="PNG")
         print(f"{start + len(batch):,}/{len(todo):,}", flush=True)
     print(f"Glyphs saved to {png}")
+    return len(codepoints)
 
 
 def _glyphs_to_draw(
@@ -86,18 +84,3 @@ def _glyphs_to_draw(
             f"({examples})"
         )
     return [c for c in wanted if c in sources], sources
-
-
-def _check_output(paths: RunPaths, settings: dict) -> None:
-    """Keep glyphs of different models or settings out of one folder."""
-    record = paths.generation_record
-    if record.is_file():
-        check_record(
-            settings,
-            record,
-            "the glyphs in this folder",
-            tuple(settings),
-            f"Change them back, use another name, or delete {paths.glyphs_dir}.",
-        )
-    else:
-        save_record(settings, record)

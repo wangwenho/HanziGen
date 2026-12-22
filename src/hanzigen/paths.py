@@ -1,41 +1,35 @@
 """Output locations. No other module builds output paths.
 
     outputs/<name>/
-    ├── coverage/          written by `analyze`
+    ├── analyze/           written by `analyze`: coverage.json and character lists
     ├── splits/            train.txt, val.txt, split.json
-    ├── model/             everything needed to draw glyphs
-    │   ├── vqvae/         weights, latent.json, training.json
-    │   ├── unet/          weights, training.json
-    │   └── scheduler/
+    ├── model/             everything needed to draw glyphs, one folder per stage
+    │   ├── vqvae/         weights, config.json, latent.json, training.json
+    │   └── ldm/           weights, config.json, training.json
     ├── glyphs/            png/, svg/, generation.json, vectorization.json
     ├── fonts/             written by `package`
-    ├── eval/              written by `evaluate`: metrics.json, <split>/gen|gt/
+    ├── evaluate/          written by `evaluate`: metrics.json, gen/, gt/
     └── train/             only needed to continue a training
-        ├── vqvae/         last.ckpt, samples/, training.json
-        └── ldm/           last.ckpt, samples/, training.json
-    outputs/mlflow/        experiment tracking of every name: mlflow.db, artifacts/
+        ├── vqvae/         last.ckpt, previews/, training.json
+        └── ldm/           last.ckpt, previews/, training.json
+    mlflow/                experiment tracking of every name: mlflow.db, artifacts/
 
 Files the program writes are JSON; YAML is for the settings you write.
-`training.json` in `train/` is written when a stage starts; the copy next to the
-model is written when it finishes.
+`config.json` is diffusers' description of the model's shape; `training.json` is
+the settings it was trained with. The one in `train/` is written when a stage
+starts; the copy next to the model is written when it finishes.
 """
 
 from dataclasses import dataclass
 from pathlib import Path
 
 OUTPUT_ROOT = Path("outputs")
-MLFLOW_DIR = OUTPUT_ROOT / "mlflow"
+MLFLOW_DIR = Path("mlflow")
 MLFLOW_URI = f"sqlite:///{MLFLOW_DIR / 'mlflow.db'}"
 MLFLOW_ARTIFACTS = MLFLOW_DIR / "artifacts"
-# Folders of `OUTPUT_ROOT` that are not the output of a `name`.
-RESERVED_NAMES = frozenset({MLFLOW_DIR.name})
 
 WEIGHTS_FILE = "diffusion_pytorch_model.safetensors"
 LATENT_FILE = "latent.json"
-SCHEDULER_FOLDER = "scheduler"
-
-# Training stage -> folder of its model, which names the kind of its architecture.
-MODEL_FOLDERS = {"vqvae": "vqvae", "ldm": "unet"}
 _RECORD = "training.json"
 
 
@@ -70,8 +64,8 @@ class StagePaths:
         return self.work / "last.ckpt"
 
     @property
-    def samples(self) -> Path:
-        return self.work / "samples"
+    def previews(self) -> Path:
+        return self.work / "previews"
 
 
 @dataclass(frozen=True)
@@ -84,16 +78,12 @@ class RunPaths:
         return self.root / self.name
 
     @property
-    def coverage_dir(self) -> Path:
-        return self._run / "coverage"
+    def analyze_dir(self) -> Path:
+        return self._run / "analyze"
 
     @property
     def model_dir(self) -> Path:
         return self._run / "model"
-
-    @property
-    def scheduler_dir(self) -> Path:
-        return self.model_dir / SCHEDULER_FOLDER
 
     @property
     def glyphs_dir(self) -> Path:
@@ -116,16 +106,16 @@ class RunPaths:
         return self.glyphs_dir / "vectorization.json"
 
     @property
-    def eval_dir(self) -> Path:
-        return self._run / "eval"
+    def evaluate_dir(self) -> Path:
+        return self._run / "evaluate"
 
     @property
     def metrics_file(self) -> Path:
-        return self.eval_dir / "metrics.json"
+        return self.evaluate_dir / "metrics.json"
 
-    def eval_images(self, split: str, kind: str) -> Path:
-        """The drawn (`gen`) or the real (`gt`) glyphs of a split."""
-        return self.eval_dir / split / kind
+    def evaluate_images(self, kind: str) -> Path:
+        """The drawn (`gen`) or the real (`gt`) validation glyphs."""
+        return self.evaluate_dir / kind
 
     @property
     def fonts_dir(self) -> Path:
@@ -143,6 +133,4 @@ class RunPaths:
         return self.splits_dir / f"{split}.txt"
 
     def stage(self, stage: str) -> StagePaths:
-        return StagePaths(
-            self.model_dir / MODEL_FOLDERS[stage], self._run / "train" / stage
-        )
+        return StagePaths(self.model_dir / stage, self._run / "train" / stage)

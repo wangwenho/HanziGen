@@ -15,8 +15,12 @@ wheels/
 
 # Anchored with "/" so that only the folders at the top are ignored.
 
-# Fonts
-/data/
+# Your fonts and character lists. The built-in lists in data/charsets/ are
+# tracked; data/charsets/custom/ is yours, except the list to try things with.
+/data/*
+!/data/charsets/
+/data/charsets/custom/*
+!/data/charsets/custom/test/
 
 # Your settings; only the template is kept
 /configs/*
@@ -24,6 +28,7 @@ wheels/
 
 # Training, generation and evaluation outputs
 /outputs/
+/mlflow/
 /mlruns/
 mlruns.db
 

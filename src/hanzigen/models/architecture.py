@@ -1,25 +1,30 @@
-"""The JSON that describes a model: built in, or a file of your own."""
+"""The diffusers JSON that describes each model, in `architectures/`.
+
+Not a setting: to try another architecture, edit the file. What a model was
+trained with is recorded with it, so it is never continued with another one.
+"""
 
 import json
-from importlib.resources import files
+import math
+from pathlib import Path
 from typing import Any
 
-BUILT_IN = "default"
+ARCHITECTURES = Path(__file__).parent / "architectures"
 
 
-def read_architecture(name: str, kind: str) -> dict[str, Any]:
-    """The architecture of `kind` (`vqvae` or `unet`): the built-in one if `name`
-    is `default`, otherwise the JSON file at that path."""
-    if name == BUILT_IN:
-        source = f"the built-in {kind} architecture"
-        text = (files(__package__) / "architectures" / f"{kind}.json").read_text(
-            encoding="utf-8"
-        )
-    else:
-        source = name
-        with open(name, encoding="utf-8") as file:
-            text = file.read()
+def read_architecture(kind: str) -> dict[str, Any]:
+    """The architecture of the model of a stage, `vqvae` or `ldm`."""
+    path = ARCHITECTURES / f"{kind}.json"
     try:
-        return json.loads(text)
+        return json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as error:
-        raise ValueError(f"{source} is not valid JSON: {error}") from None
+        raise ValueError(f"{path} is not valid JSON: {error}") from None
+
+
+def size_step() -> int:
+    """`data.img_size` has to be a multiple of this: the VQ-VAE halves the image
+    once between each two of its blocks, and the U-Net halves the latent again."""
+    return math.prod(
+        2 ** (len(read_architecture(kind)["down_block_types"]) - 1)
+        for kind in ("vqvae", "ldm")
+    )

@@ -15,6 +15,7 @@ from lightning.pytorch.loggers import MLFlowLogger
 from torchvision.utils import make_grid, save_image
 
 from hanzigen.dataset.pairs import GlyphBatch
+from hanzigen.seeds import derived_seed
 
 
 class FastMatmul(L.Callback):
@@ -23,6 +24,18 @@ class FastMatmul(L.Callback):
 
     def setup(self, trainer: L.Trainer, pl_module: L.LightningModule, stage: str):
         torch.set_float32_matmul_precision("high")
+
+
+class SeedEachEpoch(L.Callback):
+    """Seed the noise of each epoch by itself: a checkpoint does not keep the
+    state of the random generators."""
+
+    def __init__(self, seed: int):
+        self.seed = seed
+
+    def on_train_epoch_start(self, trainer: L.Trainer, pl_module: L.LightningModule):
+        epoch, rank = trainer.current_epoch, trainer.global_rank
+        torch.manual_seed(derived_seed(self.seed, "noise", epoch, rank))
 
 
 class Previews(Protocol):
@@ -73,7 +86,7 @@ class ExportBest(L.Callback):
             self.best = state_dict["best"]
 
 
-class SampleImages(L.Callback):
+class PreviewImages(L.Callback):
     """Save a grid of the same validation glyphs, one row per character."""
 
     def __init__(self, batch: GlyphBatch, directory: Path, every: int):
@@ -95,5 +108,5 @@ class SampleImages(L.Callback):
         save_image(grid, path)
         if isinstance(trainer.logger, MLFlowLogger):
             trainer.logger.experiment.log_artifact(
-                trainer.logger.run_id, str(path), "samples"
+                trainer.logger.run_id, str(path), "previews"
             )

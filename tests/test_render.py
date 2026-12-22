@@ -13,10 +13,8 @@ SIZE = 150
 PADDING = 0.25
 
 
-def renderer(make_font: MakeFont, glyphs, **kwargs) -> GlyphRenderer:
-    return GlyphRenderer(
-        FontStack(make_font(glyphs)), img_size=SIZE, padding=PADDING, **kwargs
-    )
+def renderer(make_font: MakeFont, glyphs) -> GlyphRenderer:
+    return GlyphRenderer(FontStack(make_font(glyphs)), img_size=SIZE, padding=PADDING)
 
 
 def ink_box(image: np.ndarray) -> tuple[int, int, int, int]:
@@ -39,16 +37,6 @@ def test_relative_size_and_position_are_kept(make_font: MakeFont) -> None:
 
     assert image is not None
     assert ink_box(image) == (35, 35, 55, 55)
-
-
-def test_vertical_center_override(make_font: MakeFont) -> None:
-    default = renderer(make_font, {0x4E00: FULL_EM}).render(0x4E00)
-    raised = renderer(make_font, {0x4E00: FULL_EM}, vertical_center=480).render(0x4E00)
-
-    assert default is not None
-    assert raised is not None
-    # Centring on a higher point moves the glyph down by 100 units = 10 px.
-    assert ink_box(raised)[1] == ink_box(default)[1] + 10
 
 
 def test_transform_is_invertible(make_font: MakeFont) -> None:

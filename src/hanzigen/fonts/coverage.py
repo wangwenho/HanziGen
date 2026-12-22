@@ -1,16 +1,17 @@
 """Which characters the target and reference fonts have."""
 
-import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from hanzigen.charsets.registry import (
-    PRESETS,
+from hanzigen.charsets import (
+    CHARSETS_DIR,
     canonical,
-    files_of,
+    charset_tree,
     han_codepoints,
-    load_charset,
+    read_charset,
 )
+from hanzigen.files import write_json
 from hanzigen.fonts.stack import FontStack
 
 
@@ -45,18 +46,27 @@ class CharsetCoverage:
     name: str
     covered: list[int]
     missing: list[int]
+    depth: int = 0
+    """How deep in the folders of the built-in lists."""
+    save_as: str | None = None
+    """Where its character lists go, without `.txt`; None for a folder."""
 
     @classmethod
-    def of(cls, name: str, codepoints: list[int], has: set[int]) -> CharsetCoverage:
+    def of(
+        cls,
+        name: str,
+        codepoints: list[int],
+        has: set[int],
+        depth: int = 0,
+        save_as: str | None = None,
+    ) -> CharsetCoverage:
         return cls(
             name=name,
             covered=[c for c in codepoints if c in has],
             missing=[c for c in codepoints if c not in has],
+            depth=depth,
+            save_as=save_as,
         )
-
-    @property
-    def depth(self) -> int:
-        return PRESETS.get(self.name, 0)
 
     @property
     def total(self) -> int:
@@ -69,19 +79,61 @@ class CharsetCoverage:
 
 
 @dataclass(frozen=True)
+class Charset:
+    """What to report a font against."""
+
+    name: str
+    codepoints: list[int]
+    depth: int
+    save_as: str | None
+
+
+def _charsets(configured: Sequence[str]) -> list[Charset]:
+    """Every built-in folder and list, and the configured ones from elsewhere."""
+    lists: dict[Path, list[int]] = {}
+    charsets = []
+    tree = charset_tree(configured)
+    for name, files in tree.items():
+        for file in files:
+            if file not in lists:
+                lists[file] = read_charset(file)
+        codepoints = sorted({c for file in files for c in lists[file]})
+        if name in configured and not Path(name).is_relative_to(CHARSETS_DIR):
+            depth, save_as = 0, f"other/{Path(name).stem}"
+        else:
+            # A folder that holds just `all.txt` is reported as one with it.
+            folder, _, last = name.rpartition("/")
+            if last == "all" and len(tree.get(folder, [])) == 1:
+                continue
+            depth = name.count("/")
+            if files == [CHARSETS_DIR / name / "all.txt"]:
+                save_as = f"{name}/all"
+            elif files == [CHARSETS_DIR / f"{name}.txt"]:
+                save_as = name
+            else:
+                save_as = None  # a folder of several lists
+        charsets.append(Charset(name, codepoints, depth, save_as))
+    return charsets
+
+
+@dataclass(frozen=True)
 class FontCoverage:
-    """How much of every preset one font has."""
+    """How much of every charset one font has."""
 
     han: int
     charsets: list[CharsetCoverage]
 
     @classmethod
-    def of(cls, has: set[int]) -> FontCoverage:
-        """`has` holds the Han ideographs of the font."""
+    def of(
+        cls, has_han: set[int], has: set[int], charsets: list[Charset]
+    ) -> FontCoverage:
+        """`has_han` holds the Han ideographs of the font, `has` all of its code
+        points that the charsets ask for."""
         return cls(
-            han=len(has),
+            han=len(has_han),
             charsets=[
-                CharsetCoverage.of(name, load_charset(name), has) for name in PRESETS
+                CharsetCoverage.of(c.name, c.codepoints, has, c.depth, c.save_as)
+                for c in charsets
             ],
         )
 
@@ -96,15 +148,16 @@ class FontCoverage:
         }
 
     def save_lists(self, directory: Path) -> None:
-        """Write `covered/` and `missing/`, laid out like the charset files."""
+        """Write `covered/` and `missing/`, laid out like data/charsets/; lists
+        from elsewhere go into `other/`."""
         for charset in self.charsets:
-            if files_of(charset.name) != [charset.name]:
-                continue  # only leaves have a file
+            if charset.save_as is None:
+                continue  # only single lists have a file
             for kind, codepoints in (
                 ("covered", charset.covered),
                 ("missing", charset.missing),
             ):
-                path = directory / kind / f"{charset.name}.txt"
+                path = directory / kind / f"{charset.save_as}.txt"
                 path.parent.mkdir(parents=True, exist_ok=True)
                 text = "".join(f"{chr(c)}\n" for c in codepoints)
                 path.write_text(text, encoding="utf-8")
@@ -123,9 +176,7 @@ class CoverageReport:
         for label, font in (("target", self.target), ("reference", self.reference)):
             font.save_lists(directory / label)
             report[label] = {"han": font.han, "charsets": font.counts()}
-        (directory / "coverage.json").write_text(
-            json.dumps(report, indent=2) + "\n", encoding="utf-8"
-        )
+        write_json(directory / "coverage.json", report)
 
 
 @dataclass(frozen=True)
@@ -151,11 +202,19 @@ def plan_generation(
     return GenerationPlan(len(codepoints), len(missing), len(drawable))
 
 
-def analyze_coverage(target: FontStack, reference: FontStack) -> CoverageReport:
+def analyze_coverage(
+    target: FontStack, reference: FontStack, configured: Sequence[str] = ()
+) -> CoverageReport:
+    """Every built-in charset, and the `configured` ones from elsewhere."""
+    charsets = _charsets(configured)
     drawable = drawable_han(target)
+    # A list of your own may hold more than Han ideographs.
+    others = {c for charset in charsets for c in charset.codepoints} - han_codepoints()
+    in_target = drawable | {c for c in others if target.glyph(c)}
+    # Reading all ~100,000 outlines of the reference is slow, so trust its cmap.
+    has = reference.codepoints()
     return CoverageReport(
-        target=FontCoverage.of(drawable),
-        # Reading all ~100,000 outlines of the reference is slow, so trust its cmap.
-        reference=FontCoverage.of(reference.codepoints() & han_codepoints()),
+        target=FontCoverage.of(drawable, in_target, charsets),
+        reference=FontCoverage.of(has & han_codepoints(), has, charsets),
         trainable=len(training_codepoints(drawable, reference)),
     )
