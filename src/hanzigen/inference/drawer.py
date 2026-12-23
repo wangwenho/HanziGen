@@ -21,8 +21,7 @@ def load_drawer(
     `config`."""
     paths = RunPaths(config.name)
     vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
-    hardware.select_gpu(config.hardware)
-    device = hardware.device()
+    device = hardware.device(config.hardware)
     vqvae = load_vqvae(vqvae_stage.model).to(device).eval()
     unet = (
         UNet2DModel.from_pretrained(unet_stage.model, low_cpu_mem_usage=False)

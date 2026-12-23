@@ -10,6 +10,7 @@ import argparse
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from importlib.metadata import version
 from pathlib import Path
 
 import tyro
@@ -75,7 +76,7 @@ COMMANDS = {
     "package": Command(
         "Merge the new glyphs into the target font",
         commands.package,
-        reads="name, font, data, generate.charset, package",
+        reads="name, font, data, package",
     ),
     "run": Command(
         "Run every step in order", commands.run, reads="everything but evaluate"
@@ -95,6 +96,9 @@ def parse_args(
     """Return the command and its config. Exits with a message if either is invalid."""
     # argparse reads the command and --config; the other flags are left for tyro.
     parser = argparse.ArgumentParser(prog="hanzigen", allow_abbrev=False)
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {version('hanzigen')}"
+    )
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="command")
     for name, command in COMMANDS.items():
         subparser = subparsers.add_parser(
@@ -155,6 +159,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("Interrupted. The same command continues it.", file=sys.stderr)
+        return 130
     return 0
 
 

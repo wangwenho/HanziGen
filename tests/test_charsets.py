@@ -86,13 +86,27 @@ def test_every_region_has_a_folder(region: str) -> None:
 
 
 def test_every_standard_is_a_folder() -> None:
-    standards = [p for region in CHARSETS_DIR.iterdir() for p in region.iterdir()]
+    standards = [p for group in CHARSETS_DIR.iterdir() for p in group.iterdir()]
 
     assert all(path.is_dir() for path in standards)
 
 
-def test_the_list_to_try_things_with() -> None:
-    assert len(load_charset(CHARSETS_DIR / "custom" / "test")) == 10
+@pytest.mark.parametrize(
+    ("name", "characters"),
+    [
+        ("elements", 118),
+        ("qianziwen", 1_000),
+        ("repeats", 120),
+    ],
+)
+def test_lists_to_try_things_with(name: str, characters: int) -> None:
+    assert len(load_charset(CHARSETS_DIR / "demo" / name)) == characters
+
+
+def test_the_list_that_is_yours_to_edit() -> None:
+    path = CHARSETS_DIR / "custom" / "test"
+
+    assert load_charset(path) == sorted(map(ord, "南去經三國東來過五湖"))
 
 
 def test_overlapping_charsets_are_merged() -> None:

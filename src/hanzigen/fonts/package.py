@@ -1,12 +1,15 @@
 """Add the traced glyphs to a copy of the target font.
 
-The target font is never changed, and neither are its glyphs: only characters it
+Every outline in `glyphs/svg/` is added, whichever charset it was drawn for. The
+target font is never changed, and neither are its glyphs: only characters it
 cannot draw are added. If they do not all fit in one file (a font holds at most
 65,535 glyphs), the first file is the target font filled up with characters of
 the Basic Multilingual Plane, and the rest go into further fonts, one plane each.
+The new font is called `package.family_name`, and so are its files.
 """
 
 import re
+import shutil
 import statistics
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -25,16 +28,16 @@ from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
-from hanzigen.charsets import han_codepoints, load_charset
+from hanzigen.charsets import han_codepoints
 from hanzigen.config import Config
 from hanzigen.files import remove_unfinished, written_whole
+from hanzigen.fonts.license import check_family_name, license_files
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 from hanzigen.paths import RunPaths
 from hanzigen.training.record import check_glyphs, check_model
 
 MAX_GLYPHS = 65535  # the most glyphs a TrueType font can hold
-FAMILY_SUFFIX = "HanziGen"  # after the family name of the target font
 # Tables with one entry per glyph that are only speed hints, and the signature.
 _DROPPED = ("DSIG", "hdmx", "LTSH", "VDMX")
 
@@ -62,23 +65,11 @@ def packageable_font(fonts: FontStack) -> Path:
 def package(config: Config) -> None:
     check_model(config)
     paths = RunPaths(config.name)
-    traced = {
-        int(svg.stem.removeprefix("U+"), base=16): svg
-        for svg in sorted(paths.svg_dir.glob("U+*.svg"))
-    }
-    # The folder may hold glyphs of an earlier charset, which are not wanted.
-    charset = set(load_charset(*config.generate.charset))
-    outlines = {c: svg for c, svg in traced.items() if c in charset}
-    if not outlines:
-        raise FileNotFoundError(
-            f"no outlines of the charset in {paths.svg_dir}. Run generate and "
-            "vectorize first."
-        )
-    check_glyphs(paths)
-    if len(traced) > len(outlines):
-        print(f"{len(traced) - len(outlines):,} outlines left out: not in the charset")
+    outlines = _current_outlines(paths)
     fonts = FontStack(config.font.target)
     base = packageable_font(fonts)
+    family = config.package.family_name
+    check_family_name(base, family)
     with TTFont(base) as font:
         glyph_count = font["maxp"].numGlyphs
         metrics = _read_metrics(font)
@@ -94,7 +85,7 @@ def package(config: Config) -> None:
     written, empty = [], []
     for index, codepoints in enumerate(volumes, start=1):
         number = "" if index == 1 else f"-{index}"
-        path = output / f"{base.stem}-{FAMILY_SUFFIX}{number}{base.suffix}"
+        path = output / f"{family}{number}{base.suffix}"
         font = TTFont(base)
         if index > 1:
             _keep_only_notdef(font)
@@ -106,22 +97,59 @@ def package(config: Config) -> None:
             metrics,
             config.package.curve_error_units,
         )
-        _rename(font, config.package.family_name.strip(), index)
+        _rename(font, family, index)
         with written_whole(path) as partial:
             font.save(partial)
         written.append(path)
         print(f"{path}: {len(codepoints):,} characters added")
+    for license_file in license_files(base):
+        with written_whole(output / license_file.name) as partial:
+            shutil.copyfile(license_file, partial)
 
     if len(outlines) > len(new):
         print(f"{len(outlines) - len(new):,} outlines skipped: the font has them")
     if empty:
         examples = "".join(chr(c) for c in empty[:10])
         print(f"Warning: {len(empty):,} glyphs have no outline ({examples})")
-    stale = sorted(set(output.glob(f"{base.stem}-{FAMILY_SUFFIX}*")) - set(written))
+    volume = re.compile(rf"{re.escape(family)}(-\d+)?{re.escape(base.suffix)}")
+    stale = sorted(
+        p for p in set(output.iterdir()) - set(written) if volume.fullmatch(p.name)
+    )
     if stale:
         names = ", ".join(path.name for path in stale)
         print(f"Warning: from an earlier run, not updated: {names}")
     print("Check the license of the original font before sharing the new one.")
+
+
+def _current_outlines(paths: RunPaths) -> dict[int, Path]:
+    """Every outline by its code point. Raises if one of them is not what its
+    glyph image would be traced to now."""
+    svgs = {svg.stem: svg for svg in sorted(paths.svg_dir.glob("U+*.svg"))}
+    if not svgs:
+        raise FileNotFoundError(
+            f"no outlines in {paths.svg_dir}. Run generate and vectorize first."
+        )
+    check_glyphs(paths)
+    # `vectorize` removes it while it traces everything again.
+    if not paths.vectorization_record.is_file():
+        raise ValueError("vectorize did not finish. Run vectorize again.")
+    pngs = {png.stem: png for png in paths.png_dir.glob("U+*.png")}
+    untraced = [
+        stem
+        for stem, png in pngs.items()
+        if stem not in svgs or svgs[stem].stat().st_mtime_ns < png.stat().st_mtime_ns
+    ]
+    if untraced:
+        raise ValueError(
+            f"{len(untraced):,} glyphs were drawn after the last tracing. Run "
+            "vectorize first."
+        )
+    if alone := svgs.keys() - pngs.keys():
+        print(
+            f"Note: {len(alone):,} outlines have no glyph image and are added as "
+            "they are. Delete their SVGs to leave them out."
+        )
+    return {int(stem.removeprefix("U+"), base=16): svg for stem, svg in svgs.items()}
 
 
 def _split(codepoints: list[int], room: int, later_room: int) -> list[list[int]]:
@@ -264,23 +292,36 @@ def _keep_only_notdef(font: TTFont) -> None:
 
 
 def _rename(font: TTFont, family: str, volume: int) -> None:
-    """A family name of its own, so it installs beside the original. Each further
-    volume is a family too. `family` replaces the original name if given."""
+    """Call the font `family`, with its style as before, so it installs beside the
+    original. Each further volume is a family too."""
     names = font["name"]
-    number = "" if volume == 1 else f" {volume}"
-    label = f"{FAMILY_SUFFIX}{number}"
-    full = f"{family}{number}"
-    # PostScript names are printable ASCII without spaces or brackets.
-    postscript = re.sub(r"[^A-Za-z0-9-]", "", full) or f"{FAMILY_SUFFIX}{volume}"
+    if volume > 1:
+        family = f"{family} {volume}"
+    style = names.getDebugName(17) or names.getDebugName(2) or "Regular"
+    # A font with many weights keeps the weight in its legacy family name (ID 1),
+    # after the family name proper (ID 16).
+    legacy, preferred = names.getDebugName(1) or "", names.getDebugName(16)
+    weight = ""
+    if preferred and legacy.startswith(preferred):
+        weight = legacy[len(preferred) :]
+    full = family if style == "Regular" else f"{family} {style}"
+    # PostScript names are at most 63 characters of printable ASCII, without
+    # spaces or brackets.
+    plain = [re.sub(r"[^A-Za-z0-9-]", "", part) for part in (family, style)]
+    postscript = f"{plain[0] or f'HanziGen{volume}'}-{plain[1] or 'Regular'}"[:63]
+    texts = {
+        1: family + weight,
+        3: postscript,
+        4: full,
+        6: postscript,
+        16: family,
+        18: full,
+        21: family,
+    }
     for record in list(names.names):
-        if record.nameID not in (1, 3, 4, 6, 16, 18, 21):
+        if record.nameID not in texts:
             continue
-        if family:
-            text = postscript if record.nameID == 6 else full
-        elif record.nameID == 6:
-            text = f"{record.toUnicode()}-{label.replace(' ', '')}"
-        else:
-            text = f"{record.toUnicode()} {label}"
+        text = texts[record.nameID]
         key = (record.nameID, record.platformID, record.platEncID, record.langID)
         # Old Macintosh records cannot hold most names, so they are dropped.
         if record.platformID == 1 and not text.isascii():

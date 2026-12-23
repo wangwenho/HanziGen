@@ -48,6 +48,23 @@ def test_flags_alone_are_enough() -> None:
     assert config.font.target == Path("fonts/a")
 
 
+def test_version_is_printed(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run_and_exit(["--version"]) == 0
+    assert capsys.readouterr().out.startswith("hanzigen 2.0.0")
+
+
+def test_ctrl_c_ends_quietly(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def interrupted() -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setitem(COMMANDS, "fetch", app.Command("", interrupted))
+
+    assert main(["fetch"]) == 130
+    assert "Interrupted" in capsys.readouterr().err
+
+
 def test_fetch_needs_no_config() -> None:
     assert parse_args(["fetch"]) == ("fetch", None)
 

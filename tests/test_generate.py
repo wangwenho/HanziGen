@@ -28,9 +28,9 @@ def trained(
     make_font: MakeFont,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Path:
-    glyphs = {
-        c: (100, 0, 900, 800) for c in [*CHARACTERS, ord(MISSING[0])]
-    }  # before training: a font replaced afterwards is refused
+    glyphs = dict.fromkeys(
+        [*CHARACTERS, ord(MISSING[0])], (100, 0, 900, 800)
+    )  # before training: a font replaced afterwards is refused
     make_font(glyphs, name="reference")
     Path("chars.txt").write_text(
         "".join(f"{chr(c)}\n" for c in CHARACTERS) + "百\n千\n", encoding="utf-8"
@@ -94,17 +94,24 @@ def test_changed_settings_are_refused(
     assert message in capsys.readouterr().err
 
 
-def test_a_deleted_glyph_is_drawn_again_with_another_seed(trained: Path) -> None:
+def test_a_deleted_glyph_is_drawn_again_with_another_seed(
+    trained: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert run("generate", trained) == 0
     png = Path("outputs/demo/glyphs/png/U+767E.png")
     before = png.read_bytes()
+    assert run("generate", trained) == 0
+    assert "another seed" not in capsys.readouterr().out
 
     assert run("generate", trained, "--generate.seed", "1") == 0
     assert png.read_bytes() == before  # drawn glyphs are kept
+    assert "1 of those were drawn with another seed" in capsys.readouterr().out
 
     png.unlink()
     assert run("generate", trained, "--generate.seed", "1") == 0
     assert png.is_file()
+    assert run("generate", trained, "--generate.seed", "1") == 0
+    assert "another seed" not in capsys.readouterr().out
 
 
 def test_another_vqvae_is_refused(

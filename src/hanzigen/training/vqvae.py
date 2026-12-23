@@ -14,6 +14,8 @@ from hanzigen.training.optim import adam_with_cosine_decay
 
 
 class VQVAEModule(L.LightningModule):
+    PREVIEW_LABELS = ("original", "restored")
+
     def __init__(
         self,
         model: VQModel,
@@ -45,15 +47,18 @@ class VQVAEModule(L.LightningModule):
         output = self.model(images)
         reconstruction = mse_loss(output.sample, images)
         loss = reconstruction + output.commit_loss
+        size, across = len(images), stage == "val"
+        self.log(
+            f"{stage}/loss", loss, prog_bar=True, batch_size=size, sync_dist=across
+        )
+        # The progress bar has room for the total only; its parts go to the curves.
         self.log_dict(
             {
-                f"{stage}/loss": loss,
                 f"{stage}/reconstruction": reconstruction,
                 f"{stage}/quantization": output.commit_loss,
             },
-            batch_size=len(images),
-            prog_bar=True,
-            sync_dist=stage == "val",
+            batch_size=size,
+            sync_dist=across,
         )
         return loss
 
@@ -64,15 +69,9 @@ class VQVAEModule(L.LightningModule):
 
     @torch.no_grad()
     def preview(self, batch: GlyphBatch) -> list[torch.Tensor]:
-        """Columns: target, restored, reference, restored."""
-        target = batch["target"].to(self.device)
-        reference = batch["reference"].to(self.device)
-        return [
-            target,
-            self.model(target).sample,
-            reference,
-            self.model(reference).sample,
-        ]
+        """Columns: original, restored. The target glyphs, then the reference."""
+        images = torch.cat([batch["target"], batch["reference"]]).to(self.device)
+        return [images, self.model(images).sample]
 
     def export(self, directory: Path) -> None:
         self.model.save_pretrained(directory)

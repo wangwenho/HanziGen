@@ -20,7 +20,7 @@ def fetch() -> None:
 
 
 def init(font: Path, name: str | None) -> None:
-    """Write `configs/<name>.yaml` for `font`: every setting, with what it does."""
+    """Write `configs/<name>.yaml` for `font`: every setting with its default."""
     from hanzigen.cli.template import render_template
     from hanzigen.fonts.package import packageable_font
     from hanzigen.fonts.stack import FontStack
@@ -44,16 +44,20 @@ def init(font: Path, name: str | None) -> None:
         print(f"Warning: {error}")
     print(f"Next: hanzigen analyze --config {path}   (what is missing)")
     print(f"      hanzigen run --config {path}       (everything)")
+    print("      hanzigen run --help                 (what each setting does)")
 
 
 def run(config: Config) -> None:
     """Every step from training to the new font. Finished steps are skipped."""
     from hanzigen.fonts.jigmo import DEFAULT_DIR, ensure_jigmo
+    from hanzigen.fonts.license import check_family_name
     from hanzigen.fonts.package import packageable_font
     from hanzigen.fonts.stack import FontStack
+    from hanzigen.paths import RunPaths
 
     # Found out now rather than after hours of training.
-    packageable_font(FontStack(config.font.target))
+    base = packageable_font(FontStack(config.font.target))
+    check_family_name(base, config.package.family_name)
     if config.font.reference == DEFAULT_DIR:
         ensure_jigmo()
 
@@ -67,7 +71,8 @@ def run(config: Config) -> None:
         print(f"\n== {title}")
         step(config)
     print("\n== Drawing the missing glyphs")
-    if not generate(config):
+    generate(config)
+    if not any(RunPaths(config.name).png_dir.glob("U+*.png")):
         print("The charset has nothing to add to the font: no new font needed.")
         return
     for title, step in (("Tracing outlines", vectorize), ("Writing the font", package)):
@@ -87,10 +92,10 @@ def train_ldm(config: Config) -> None:
     run.train_ldm(config)
 
 
-def generate(config: Config) -> int:
+def generate(config: Config) -> None:
     from hanzigen.inference import generate as inference
 
-    return inference.generate(config)
+    inference.generate(config)
 
 
 def evaluate(config: Config) -> None:
@@ -120,18 +125,18 @@ def _print_generation_plan(
     from hanzigen.fonts.coverage import plan_generation
 
     charset = config.generate.charset
-    plan = plan_generation(load_charset(*charset), target, reference)
+    plan = plan_generation(load_charset(charset), target, reference)
     print(
-        f"generate.charset {', '.join(charset)}: {plan.wanted:,} characters, "
+        f"generate.charset {charset}: {plan.wanted:,} characters, "
         f"{plan.missing:,} missing from the font, {plan.drawable:,} of them can "
         f"be drawn ({plan.missing - plan.drawable:,} not in the reference font)."
     )
     if advice:
         print(
-            "To draw others, name other lists or folders in your config, or a .txt "
+            "To draw others, name another list or folder in your config, or a .txt "
             "of your own (one character per line):\n\n"
             "  generate:\n"
-            "    charset: [data/charsets/tw/moe/l1.txt]\n"
+            "    charset: data/charsets/tw/moe/l1.txt\n"
         )
 
 
@@ -152,7 +157,7 @@ def _analyze(config: Config, full: bool) -> bool:
     check_reference(config.font.reference)
     target = FontStack(config.font.target)
     reference = FontStack(config.font.reference)
-    report = analyze_coverage(target, reference, config.generate.charset)
+    report = analyze_coverage(target, reference, [str(config.generate.charset)])
     output_dir = RunPaths(config.name).analyze_dir
     report.save(output_dir)
 

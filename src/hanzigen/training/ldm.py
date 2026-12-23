@@ -22,6 +22,7 @@ from hanzigen.training.optim import adam_with_cosine_decay
 
 
 class LDMModule(L.LightningModule):
+    PREVIEW_LABELS = ("reference", "target", "generated")
     latent_shift: torch.Tensor
     latent_scale: torch.Tensor
 

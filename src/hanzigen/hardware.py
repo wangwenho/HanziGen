@@ -13,13 +13,9 @@ from hanzigen.config import HardwareConfig
 MULTI_GPU_STRATEGY = "ddp_spawn"
 
 
-def device() -> str:
-    return "cuda" if torch.cuda.is_available() else "cpu"
-
-
-def select_gpu(hardware: HardwareConfig) -> None:
-    """Make the first of `hardware.gpus` the default CUDA device. Raises if a
-    listed GPU does not exist."""
+def check_gpus(hardware: HardwareConfig) -> None:
+    """Raise if a GPU of `hardware.gpus` does not exist. Without CUDA they are
+    ignored."""
     if not torch.cuda.is_available():
         return
     count = torch.cuda.device_count()
@@ -29,7 +25,22 @@ def select_gpu(hardware: HardwareConfig) -> None:
             f"hardware.gpus lists {missing}, but there are {count} GPUs "
             f"(0 to {count - 1})"
         )
-    torch.cuda.set_device(hardware.gpus[0])
+
+
+def device(hardware: HardwareConfig) -> torch.device:
+    """Where everything but the training itself runs: the first of
+    `hardware.gpus`, or the CPU without CUDA."""
+    check_gpus(hardware)
+    if not torch.cuda.is_available():
+        return torch.device("cpu")
+    return torch.device("cuda", hardware.gpus[0])
+
+
+def describe(hardware: HardwareConfig) -> str:
+    """The devices a training runs on, by name."""
+    if not torch.cuda.is_available():
+        return "the CPU, as there is no NVIDIA GPU: this is very slow"
+    return ", ".join(torch.cuda.get_device_name(gpu) for gpu in hardware.gpus)
 
 
 def trainer_options(hardware: HardwareConfig) -> dict[str, Any]:

@@ -9,9 +9,9 @@
     ├── glyphs/            png/, svg/, generation.json, vectorization.json
     ├── fonts/             written by `package`
     ├── evaluate/          written by `evaluate`: metrics.json, gen/, gt/
-    └── train/             only needed to continue a training
-        ├── vqvae/         last.ckpt, previews/, training.json
-        └── ldm/           last.ckpt, previews/, training.json
+    └── train/             checkpoints of the trainings
+        ├── vqvae/         best.ckpt, last.ckpt, previews/, training.json
+        └── ldm/           best.ckpt, last.ckpt, previews/, training.json
     mlflow/                experiment tracking of every name: mlflow.db, artifacts/
 
 Files the program writes are JSON; YAML is for the settings you write.
@@ -61,7 +61,13 @@ class StagePaths:
 
     @property
     def checkpoint(self) -> Path:
+        """The last epoch, which a training continues from."""
         return self.work / "last.ckpt"
+
+    @property
+    def best(self) -> Path:
+        """The best epoch, which the model is exported from."""
+        return self.work / "best.ckpt"
 
     @property
     def previews(self) -> Path:

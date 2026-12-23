@@ -4,9 +4,14 @@ version = "2.0.0.dev0"
 description = "Fill in the missing Chinese characters of a font"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["chinese-fonts", "font-generation", "latent-diffusion", "vq-vae"]
 requires-python = ">=3.14"
-# torch and torchvision are listed in the dependency groups below.
+# Which build of torch and torchvision is installed is chosen by the dependency
+# groups below.
 dependencies = [
+    "torch>=2.14.1",
+    "torchvision>=0.29.1",
     "diffusers>=0.43.0",
     "lightning>=2.6.6",
     "torchmetrics[image]>=1.9.0",  # the image extra brings torch-fidelity, which FID needs
@@ -17,9 +22,14 @@ dependencies = [
     "tyro>=1.0.17",
     "pydantic>=2.14.4",
     "numpy>=2.5",
+    "pillow>=13.0",
     "rich>=15.0.0",
     "contourpy>=1.3",
 ]
+
+[project.urls]
+Repository = "https://github.com/wangwenho/HanziGen"
+Paper = "https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402"
 
 [project.scripts]
 hanzigen = "hanzigen.cli:main"
@@ -76,6 +86,10 @@ explicit = true
 name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
+
+# Only src/ is first party: the mlflow/ folder of a training is not the package.
+[tool.ruff]
+src = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

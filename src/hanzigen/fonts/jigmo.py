@@ -31,7 +31,11 @@ def ensure_jigmo(directory: Path = DEFAULT_DIR) -> Path:
     print(f"Downloading Jigmo to {directory} ...")
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / "jigmo.zip"
-        urllib.request.urlretrieve(URL, archive)
+        with (
+            urllib.request.urlopen(URL, timeout=60) as response,
+            archive.open("wb") as file,
+        ):
+            shutil.copyfileobj(response, file)
         verify(archive, SHA256)
         extract(archive, directory)
     return directory

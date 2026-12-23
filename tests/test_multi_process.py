@@ -46,6 +46,7 @@ def test_both_stages_train_on_two_processes(
     output = Path("outputs/demo")
     for stage in ("vqvae", "ldm"):
         assert (output / "train" / stage / "last.ckpt").is_file()
+        assert (output / "train" / stage / "best.ckpt").is_file()
         assert (output / "train" / stage / "previews" / "epoch_0001.png").is_file()
         assert not list((output / "train" / stage).glob("*.ckpt.part"))
     assert isinstance(

@@ -10,6 +10,7 @@ from hanzigen.models.factory import (
     build_unet,
     build_vqvae,
     load_vqvae,
+    save_memory_in_training,
 )
 from hanzigen.models.latent import decode, encode, measure_stats
 
@@ -36,6 +37,17 @@ def test_commitment_loss_has_the_smaller_weight(
     assert torch.equal(
         loaded.quantize.embedding.weight, model.quantize.embedding.weight
     )
+
+
+def test_the_vqvae_can_recompute_activations(tiny_models: Path) -> None:
+    """diffusers does not declare this on VQModel, so an upgrade could break it."""
+    model = build_vqvae(0.25).train()
+
+    save_memory_in_training(model)
+    model(torch.rand(2, 1, 32, 32)).sample.mean().backward()
+
+    assert model.is_gradient_checkpointing
+    assert all(p.grad is not None for p in model.encoder.parameters())
 
 
 def test_latents_are_normalized(tiny_models: Path) -> None:

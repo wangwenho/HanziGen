@@ -1,8 +1,10 @@
 """Assemble the data, model and trainer of each stage."""
 
+import math
 from typing import Any
 
 import lightning as L
+import torch
 from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import MLFlowLogger
 from lightning.pytorch.trainer.states import TrainerStatus
@@ -29,7 +31,7 @@ from hanzigen.models.factory import (
 from hanzigen.models.latent import LatentStats, measure_stats
 from hanzigen.paths import MLFLOW_ARTIFACTS, MLFLOW_URI, RunPaths, StagePaths
 from hanzigen.training.callbacks import (
-    ExportBest,
+    BestCheckpoint,
     FastMatmul,
     PreviewImages,
     SeedEachEpoch,
@@ -54,7 +56,7 @@ def train_vqvae(config: Config) -> None:
     record = make_record(config, "vqvae")
     if _already_trained(record, stage, "vqvae"):
         return
-    hardware.select_gpu(config.hardware)
+    hardware.check_gpus(config.hardware)
     data = _load_data(config, config.vqvae, paths)
 
     L.seed_everything(config.vqvae.seed, workers=True)
@@ -70,7 +72,7 @@ def train_vqvae(config: Config) -> None:
     # The spread of the latent space belongs to the VQ-VAE and its training
     # glyphs, so it is measured here, on the best model, and stored with it.
     print("Measuring the spread of the latent space ...")
-    vqvae = load_vqvae(stage.model).to(hardware.device()).eval()
+    vqvae = load_vqvae(stage.model).to(hardware.device(config.hardware)).eval()
     stats = measure_stats(vqvae, (batch["target"] for batch in data.train_dataloader()))
     stats.save(stage.latent)
     print(f"Latent shift {stats.shift:.4f}, scale {stats.scale:.4f}")
@@ -96,7 +98,7 @@ def train_ldm(config: Config) -> None:
     record = make_record(config, "ldm", vqvae_sha256=vqvae_fingerprint(vqvae_stage))
     if _already_trained(record, stage, "ldm"):
         return
-    hardware.select_gpu(config.hardware)
+    hardware.check_gpus(config.hardware)
     data = _load_data(config, config.ldm, paths)
 
     ldm = config.ldm
@@ -188,7 +190,7 @@ def _fit(
 ) -> None:
     resume = stage.checkpoint.is_file()
     logger = _start_logging(config.name, record, stage, resume)
-    export = ExportBest(metric, module.export, stage.model)
+    print(f"Training on {hardware.describe(config.hardware)}")
     trainer = L.Trainer(
         **hardware.trainer_options(config.hardware),
         max_epochs=train.epochs,
@@ -197,15 +199,17 @@ def _fit(
         logger=logger,
         default_root_dir=stage.work,
         num_sanity_val_steps=0,
+        enable_model_summary=False,
         log_every_n_steps=10,
         callbacks=[
             FastMatmul(),
             SeedEachEpoch(train.seed),
             StopOnDivergence(),
-            export,
             PreviewImages(
                 data.preview(train.batch_size), stage.previews, train.preview_every
             ),
+            # Before the one of `last.ckpt`, which so holds the best score so far.
+            BestCheckpoint(metric, stage.work),
             # Keeps one file, `last.ckpt`, with everything needed to resume.
             ModelCheckpoint(
                 dirpath=stage.work,
@@ -223,15 +227,31 @@ def _fit(
     # back from the training processes.
     if trainer.state.status is not TrainerStatus.FINISHED:
         raise RuntimeError("training stopped early. Run it again to continue.")
-    if resume and not stage.model.is_dir():
-        # Every epoch had already run, so only the last weights are left.
-        print(
-            f"Warning: {stage.model} was deleted after training. The best weights "
-            "are lost, so the weights of the last epoch are saved instead."
-        )
-        export.export(export.directory)
-    if not stage.model.is_dir():
-        raise RuntimeError(f"training finished but {metric} never gave a usable value")
+    _export_best(module, metric, stage, train.epochs)
+
+
+def _export_best(
+    module: VQVAEModule | LDMModule, metric: str, stage: StagePaths, epochs: int
+) -> None:
+    """Make the model in `model/` from the weights of `best.ckpt`."""
+    unusable = (
+        f"{metric} never gave a usable value, or {stage.best} was deleted. Delete "
+        f"{stage.work} to train again."
+    )
+    if not stage.best.is_file():
+        raise RuntimeError(unusable)
+    checkpoint = torch.load(stage.best, map_location="cpu", weights_only=True)
+    score = next(
+        state["best_model_score"].item()
+        for state in checkpoint["callbacks"].values()
+        if state.get("monitor") == metric
+    )
+    if not math.isfinite(score):
+        raise RuntimeError(unusable)
+    module.load_state_dict(checkpoint["state_dict"])
+    module.export(stage.model)
+    epoch = checkpoint["epoch"] + 1
+    print(f"Best {metric}: {score:.4f} at epoch {epoch} of {epochs}")
 
 
 def _start_logging(

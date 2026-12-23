@@ -20,13 +20,17 @@ def write(tmp_path: Path, text: str) -> Path:
     return path
 
 
+def template() -> str:
+    return render_template("target-font", "data/fonts/target-font")
+
+
 def written_template(tmp_path: Path) -> Path:
-    return write(tmp_path, render_template("my-font", "data/fonts/my-font"))
+    return write(tmp_path, template())
 
 
 def test_template_shows_the_defaults(tmp_path: Path) -> None:
     expected = Config(
-        name="my-font", font=FontConfig(target=Path("data/fonts/my-font"))
+        name="target-font", font=FontConfig(target=Path("data/fonts/target-font"))
     )
 
     assert load_config(written_template(tmp_path)) == expected
@@ -46,48 +50,48 @@ def test_template_lists_every_setting(tmp_path: Path) -> None:
 
 
 def test_the_template_in_configs_is_what_the_code_writes() -> None:
-    template = Path(__file__).parent.parent / "configs" / "template.yaml"
+    path = Path(__file__).parent.parent / "configs" / "template.yaml"
 
-    assert template.read_text(encoding="utf-8") == render_template(
-        "my-font", "data/fonts/my-font"
-    ), "refresh it with: python -m hanzigen.cli.template"
+    assert path.read_text(encoding="utf-8") == template(), (
+        "refresh it with: python -m hanzigen.cli.template"
+    )
 
 
-def test_template_names_the_font_in_its_commands() -> None:
-    text = render_template("my-font", "data/fonts/my-font")
-
-    assert "--config configs/my-font.yaml" in text
-    assert "outputs/my-font/" in text
+def test_the_template_has_no_comments() -> None:
+    assert "#" not in template()
 
 
 def test_every_setting_is_documented() -> None:
-    """The docstrings are the only documentation: `--help` and the template both
-    read them."""
+    """The docstrings are the only documentation, shown by `--help`: one line for
+    each section and for each setting."""
 
-    def sections(model: type[Section]) -> list[type[Section]]:
-        found = [model]
-        for field in model.model_fields.values():
+    def sections(model: type[Section]) -> dict[type[Section], list[str]]:
+        found: dict[type[Section], list[str]] = {model: []}
+        for name, field in model.model_fields.items():
             if isinstance(field.annotation, type) and issubclass(
                 field.annotation, Section
             ):
-                found += sections(field.annotation)
+                found |= sections(field.annotation)
+            else:
+                found[model].append(name)
         return found
 
-    undocumented = [
-        f"{model.__name__}.{name}"
-        for model in sections(Config)
-        for name, field in model.model_fields.items()
-        if not field.description
-    ]
+    wrong = []
+    for model, settings in sections(Config).items():
+        docs = {model.__name__: model.__doc__} | {
+            f"{model.__name__}.{name}": model.model_fields[name].description
+            for name in settings
+        }
+        wrong += [name for name, doc in docs.items() if not doc or "\n" in doc]
 
-    assert undocumented == []
+    assert wrong == []
 
 
 def test_minimal_yaml_uses_defaults(tmp_path: Path) -> None:
     config = load_config(write(tmp_path, MINIMAL))
 
     assert config.font.target == Path("data/fonts/my-font")
-    assert config.generate.charset == ["data/charsets/unicode/core2020"]
+    assert config.generate.charset == Path("data/charsets/unicode/core2020")
     assert config.data.img_size == 512
     assert config.ldm.batch_size == 16
     assert config.generate.batch_size == 16
@@ -119,33 +123,14 @@ def test_gpus_take_one_number_or_a_list(tmp_path: Path) -> None:
     assert two.hardware.gpus == [1, 3]
 
 
-def test_charset_accepts_a_custom_file(tmp_path: Path) -> None:
+def test_charset_accepts_a_list_or_a_folder(tmp_path: Path) -> None:
     charset = tmp_path / "chars.txt"
     charset.write_text("a\n", encoding="utf-8")
 
-    config = load_config(
-        write(tmp_path, MINIMAL + f"generate:\n  charset: {charset}\n")
-    )
+    for path in (charset, tmp_path):
+        yaml_text = MINIMAL + f"generate:\n  charset: {path}\n"
 
-    assert config.generate.charset == [str(charset)]
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("data/charsets/jp", ["data/charsets/jp"]),
-        (
-            "[data/charsets/jp/joyo, data/charsets/kr]",
-            ["data/charsets/jp/joyo", "data/charsets/kr"],
-        ),
-    ],
-)
-def test_charset_takes_one_path_or_a_list(
-    tmp_path: Path, text: str, expected: list[str]
-) -> None:
-    yaml_text = MINIMAL + f"generate:\n  charset: {text}\n"
-
-    assert load_config(write(tmp_path, yaml_text)).generate.charset == expected
+        assert load_config(write(tmp_path, yaml_text)).generate.charset == path
 
 
 @pytest.mark.parametrize(
@@ -159,7 +144,10 @@ def test_charset_takes_one_path_or_a_list(
         (MINIMAL + "ldm:\n  lr: 0\n", "ldm.lr"),
         (MINIMAL + "data:\n  split_ratios: [0.9, 0.9]\n", "data.split_ratios"),
         (MINIMAL + "generate:\n  charset: jp\n", "generate.charset"),
-        (MINIMAL + "generate:\n  charset: []\n", "generate.charset"),
+        (MINIMAL + "generate:\n  charset: [data/charsets/jp]\n", "generate.charset"),
+        ("name: ..\nfont:\n  target: a\n", "name"),
+        (MINIMAL + "package:\n  family_name: a/b\n", "package.family_name"),
+        (MINIMAL + "package:\n  family_name: ' '\n", "package.family_name"),
         (MINIMAL + "generate:\n  charset: nope.txt\n", "generate.charset"),
         (MINIMAL + "generate:\n  charset: README.md\n", "not a .txt list"),
         (MINIMAL + "charset: data/charsets/jp\n", "charset"),

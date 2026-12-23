@@ -2,12 +2,17 @@
 
 Every `glyphs/png/U+XXXX.png` becomes `glyphs/svg/U+XXXX.svg`. An SVG is traced
 again if it is missing, older than its PNG, or the settings changed.
+`vectorization.json` is there only when every SVG has been traced with the
+settings it holds.
 """
 
+from collections.abc import Iterable
+from concurrent.futures import ProcessPoolExecutor
+from itertools import repeat
 from pathlib import Path
 
-from torch.utils.data import DataLoader, Dataset
-from torchvision.io import ImageReadMode, decode_image
+import numpy as np
+from PIL import Image
 
 from hanzigen.config import Config, VectorizeConfig
 from hanzigen.files import read_json, remove_unfinished, write_json, written_whole
@@ -38,38 +43,31 @@ def vectorize(config: Config) -> None:
         ):
             todo.append((image, svg))
     print(f"{len(todo):,} glyphs to trace, {len(images) - len(todo):,} up to date")
+    # Stopped halfway, a change of settings would otherwise leave both kinds of
+    # outline behind a record that still names the old settings.
+    if changed:
+        record.unlink(missing_ok=True)
 
-    # Worker processes trace in parallel; the loader only hands out the work.
-    loader = DataLoader(
-        _Tracing(todo, options),
-        batch_size=None,
-        num_workers=config.hardware.num_workers,
-    )
-    for count, _ in enumerate(loader, start=1):
-        if count % 1000 == 0:
-            print(f"{count:,}/{len(todo):,}", flush=True)
+    images, svgs = [image for image, _ in todo], [svg for _, svg in todo]
+    if workers := config.hardware.num_workers:
+        with ProcessPoolExecutor(workers) as pool:
+            traced = pool.map(_trace, images, svgs, repeat(options), chunksize=16)
+            _report(traced, len(todo))
+    else:
+        _report(map(_trace, images, svgs, repeat(options)), len(todo))
     write_json(record, settings)
     print(f"Outlines saved to {output}")
 
 
-class _Tracing(Dataset[str]):
-    """Item `i` traces the i-th image and writes its SVG."""
-
-    def __init__(self, todo: list[tuple[Path, Path]], options: VectorizeConfig):
-        self.todo = todo
-        self.options = options
-
-    def __len__(self) -> int:
-        return len(self.todo)
-
-    def __getitem__(self, index: int) -> str:
-        image, svg = self.todo[index]
-        _trace(image, svg, self.options)
-        return svg.name
+def _report(traced: Iterable[None], total: int) -> None:
+    for count, _ in enumerate(traced, start=1):
+        if count % 1000 == 0:
+            print(f"{count:,}/{total:,}", flush=True)
 
 
 def _trace(image: Path, svg: Path, options: VectorizeConfig) -> None:
-    grey = decode_image(str(image), mode=ImageReadMode.GRAY)[0].numpy()
+    with Image.open(image) as opened:
+        grey = np.asarray(opened.convert("L"))
     contours = trace(grey, Tracing(**options.model_dump()))
     height, width = grey.shape
     with written_whole(svg) as partial:
