@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import signal
 from pathlib import Path
 
 import pytest
@@ -37,7 +38,6 @@ def config(
     glyphs = {c: (100 + 20 * i, 0, 900, 800) for i, c in enumerate(CHARACTERS)}
     stage = {"batch_size": 4, "epochs": 1, "precision": "32-true"}
     settings = {
-        "name": "demo",
         "font": {
             "target": str(make_font(glyphs, name="target")),
             "reference": str(make_font(glyphs, name="reference")),
@@ -47,7 +47,7 @@ def config(
         "vqvae": stage,
         "ldm": {"sample_steps": 2, **stage},
     }
-    path = tmp_path / "config.yaml"
+    path = tmp_path / "demo.yaml"
     path.write_text(yaml.safe_dump(settings))
     monkeypatch.chdir(tmp_path)
     # The real metric downloads a pretrained network.
@@ -57,6 +57,11 @@ def config(
 
 def run(command: str, config: Path, *flags: str) -> int:
     return main([command, "--config", str(config), *flags])
+
+
+def named(config: Path, name: str) -> Path:
+    """A copy of `config` for another run."""
+    return Path(shutil.copy(config, config.with_name(f"{name}.yaml")))
 
 
 def test_both_stages(config: Path) -> None:
@@ -90,13 +95,40 @@ def test_previews_have_labelled_columns_and_a_row_per_glyph(config: Path) -> Non
             assert image.size == (columns * CELL, HEADER + rows * CELL)
 
 
-def test_each_stage_says_which_epoch_was_best(
+def test_each_epoch_and_the_best_one_are_said(
     config: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run("train-vqvae", config) == 0
-    assert "Best val/loss" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "vqvae      1/1  loss" in output
+    assert "done: best val loss" in output
     assert run("train-ldm", config) == 0
-    assert "at epoch 1 of 1" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "lpips" in output
+    assert "at epoch 1 of 1" in output
+
+
+@pytest.mark.parametrize("stage", ["vqvae", "ldm"])
+def test_ctrl_c_in_a_training_says_so(
+    config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stage: str,
+) -> None:
+    module = {"vqvae": VQVAEModule, "ldm": LDMModule}[stage]
+
+    def interrupt(self) -> None:
+        raise KeyboardInterrupt
+
+    if stage == "ldm":
+        assert run("train-vqvae", config) == 0
+    monkeypatch.setattr(module, "on_train_epoch_start", interrupt, raising=False)
+    handler = signal.getsignal(signal.SIGINT)
+    try:
+        assert run(f"train-{stage}", config) == 130
+    finally:
+        signal.signal(signal.SIGINT, handler)  # Lightning ignores it from then on
+    assert "Interrupted" in capsys.readouterr().err
 
 
 def test_samples_show_as_many_glyphs_as_a_batch(
@@ -133,7 +165,7 @@ def test_interrupted_training_continues_by_itself(
     assert "vqvae.lr is 1.0" in capsys.readouterr().err
 
     assert run("train-vqvae", config, "--vqvae.epochs", "2") == 0
-    assert "Continuing" in capsys.readouterr().out
+    assert "continuing" in capsys.readouterr().out
     checkpoint = torch.load("outputs/demo/train/vqvae/last.ckpt", weights_only=False)
     assert checkpoint["epoch"] == 1  # the second epoch, counting from 0
 
@@ -175,7 +207,7 @@ def test_a_gpu_that_is_not_there_is_refused(
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
 
-    assert run("train-vqvae", config, "--hardware.gpus", "0", "3") == 1
+    assert run("train-vqvae", config, "--hardware.devices", "0", "3") == 1
     assert "there are 1 GPUs" in capsys.readouterr().err
 
 
@@ -190,7 +222,7 @@ def test_stage_one_saves_memory_only_when_asked(
     assert run("train-vqvae", config) == 0
     assert asked == []
 
-    assert run("train-vqvae", config, "--name", "other", "--hardware.save-memory") == 0
+    assert run("train-vqvae", named(config, "other"), "--hardware.save-memory") == 0
     assert asked == [True]
 
 
@@ -257,7 +289,7 @@ def test_the_model_is_exported_from_the_best_checkpoint(
 
     assert run("train-vqvae", config, "--vqvae.epochs", "2") == 0
 
-    assert "Best val/loss: 0.0000 at epoch 1 of 2" in capsys.readouterr().out
+    assert "best val loss 0.0000 at epoch 1 of 2" in capsys.readouterr().out
     work = Path("outputs/demo/train/vqvae")
     best, last = (
         torch.load(work / f"{name}.ckpt", map_location="cpu", weights_only=True)
@@ -367,8 +399,7 @@ def test_existing_split_is_kept(tmp_path: Path) -> None:
 
 def test_the_seed_fixes_the_trained_weights(config: Path) -> None:
     def trained(name: str, seed: str) -> dict[str, torch.Tensor]:
-        flags = ("--name", name, "--vqvae.seed", seed)
-        assert run("train-vqvae", config, *flags) == 0
+        assert run("train-vqvae", named(config, name), "--vqvae.seed", seed) == 0
         return load_vqvae(Path("outputs") / name / "model" / "vqvae").state_dict()
 
     def distance(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> float:
@@ -390,7 +421,8 @@ def test_one_experiment_per_name_and_a_resumed_stage_keeps_its_run(
 
     # MLflow keeps one connection per tracking URI, so tests share a database:
     # an experiment of its own keeps the runs of other tests out.
-    flags = ("--name", "resumed", "--vqvae.epochs", "2")
+    flags = ("--vqvae.epochs", "2")
+    config = named(config, "resumed")
     with monkeypatch.context() as patch:
         patch.setattr(VQVAEModule, "on_train_epoch_start", interrupt)
         assert run("train-vqvae", config, *flags) == 1
@@ -438,16 +470,16 @@ def test_a_resumed_training_draws_what_an_uninterrupted_one_would(
 
     def train(name: str) -> int:
         if stage == "ldm":
-            assert run("train-vqvae", config, "--name", name) == 0
+            assert run("train-vqvae", named(config, name)) == 0
             seen.clear()  # only the stage under test
-        return run(f"train-{stage}", config, "--name", name, *flags)
+        return run(f"train-{stage}", named(config, name), *flags)
 
     assert train("whole") == 0
     whole, seen[:] = list(seen), []
     with monkeypatch.context() as patch:
         patch.setattr(module, "on_train_epoch_start", interrupt, raising=False)
         assert train("resumed") == 1
-    assert run(f"train-{stage}", config, "--name", "resumed", *flags) == 0
+    assert run(f"train-{stage}", named(config, "resumed"), *flags) == 0
 
     assert seen == whole
     orders = [codepoints for _, codepoints, _ in whole]

@@ -28,6 +28,7 @@ wheels/
 
 # Training, generation and evaluation outputs
 /outputs/
+/*.log
 /mlflow/
 /mlruns/
 mlruns.db

@@ -1,5 +1,5 @@
-"""The settings file `init` writes: every setting of `Config` with its default,
-and no comments; `hanzigen <command> --help` explains them.
+"""The settings file `init` writes: every setting with its default, and no
+comments; `hanzigen <command> --help` explains them.
 
 `configs/template.yaml` is a copy for reading, and a test fails when it falls
 behind. Refresh it with `python -m hanzigen.cli.template`.
@@ -14,24 +14,28 @@ from hanzigen.config import Config
 
 
 class _Dumper(yaml.SafeDumper):
-    """Sections as blocks, lists on one line."""
+    """Sections as blocks; lists of numbers on one line, of paths one per line."""
+
+    def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
+        super().increase_indent(flow, False)  # indent the items of a block list
 
 
 _Dumper.add_representer(
     list,
     lambda dumper, value: dumper.represent_sequence(
-        "tag:yaml.org,2002:seq", value, flow_style=True
+        "tag:yaml.org,2002:seq",
+        value,
+        flow_style=not any(isinstance(item, str) for item in value),
     ),
 )
 
 
-def render_template(name: str, target: str) -> str:
-    """The settings file of the font at `target`, called `name`."""
-    config = Config.model_validate({"name": name, "font": {"target": target}})
+def render_template() -> str:
+    """The text of a new settings file. The name of a run is that of its file, so
+    it is not in it."""
+    content = Config().model_dump(mode="json", exclude={"name"})
     # One document per setting, so that a blank line separates them.
-    return "\n".join(
-        _dump({key: value}) for key, value in config.model_dump(mode="json").items()
-    )
+    return "\n".join(_dump({key: value}) for key, value in content.items())
 
 
 def _dump(content: dict[str, Any]) -> str:
@@ -47,6 +51,5 @@ def _dump(content: dict[str, Any]) -> str:
 
 if __name__ == "__main__":
     path = Path("configs/template.yaml")
-    template = render_template("target-font", "data/fonts/target-font")
-    path.write_text(template, encoding="utf-8")
+    path.write_text(render_template(), encoding="utf-8")
     print(f"Wrote {path}")

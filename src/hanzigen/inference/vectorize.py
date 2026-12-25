@@ -6,7 +6,6 @@ again if it is missing, older than its PNG, or the settings changed.
 settings it holds.
 """
 
-from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor
 from itertools import repeat
 from pathlib import Path
@@ -18,6 +17,7 @@ from hanzigen.config import Config, VectorizeConfig
 from hanzigen.files import read_json, remove_unfinished, write_json, written_whole
 from hanzigen.inference.outline import Tracing, to_svg, trace
 from hanzigen.paths import RunPaths
+from hanzigen.terminal import say, track
 
 
 def vectorize(config: Config) -> None:
@@ -42,7 +42,7 @@ def vectorize(config: Config) -> None:
             or svg.stat().st_mtime_ns < image.stat().st_mtime_ns
         ):
             todo.append((image, svg))
-    print(f"{len(todo):,} glyphs to trace, {len(images) - len(todo):,} up to date")
+    say("vectorize", f"{len(todo):,} to trace, {len(images) - len(todo):,} up to date")
     # Stopped halfway, a change of settings would otherwise leave both kinds of
     # outline behind a record that still names the old settings.
     if changed:
@@ -52,17 +52,12 @@ def vectorize(config: Config) -> None:
     if workers := config.hardware.num_workers:
         with ProcessPoolExecutor(workers) as pool:
             traced = pool.map(_trace, images, svgs, repeat(options), chunksize=16)
-            _report(traced, len(todo))
+            list(track("vectorize", traced, len(todo), "tracing"))
     else:
-        _report(map(_trace, images, svgs, repeat(options)), len(todo))
+        traced = map(_trace, images, svgs, repeat(options))
+        list(track("vectorize", traced, len(todo), "tracing"))
     write_json(record, settings)
-    print(f"Outlines saved to {output}")
-
-
-def _report(traced: Iterable[None], total: int) -> None:
-    for count, _ in enumerate(traced, start=1):
-        if count % 1000 == 0:
-            print(f"{count:,}/{total:,}", flush=True)
+    say("vectorize", f"done -> {output}")
 
 
 def _trace(image: Path, svg: Path, options: VectorizeConfig) -> None:

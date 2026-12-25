@@ -89,30 +89,26 @@ class Charset:
 
 
 def _charsets(configured: Sequence[str]) -> list[Charset]:
-    """Every built-in folder and list, and the configured ones from elsewhere."""
+    """Every built-in folder and list, and the configured lists from elsewhere.
+    A list is named by its path, to be copied into a config; a folder ends in a
+    slash, and is left out if it holds a single list."""
     lists: dict[Path, list[int]] = {}
     charsets = []
-    tree = charset_tree(configured)
-    for name, files in tree.items():
+    for name, files in charset_tree(configured).items():
         for file in files:
             if file not in lists:
                 lists[file] = read_charset(file)
         codepoints = sorted({c for file in files for c in lists[file]})
         if name in configured and not Path(name).is_relative_to(CHARSETS_DIR):
-            depth, save_as = 0, f"other/{Path(name).stem}"
-        else:
-            # A folder that holds just `all.txt` is reported as one with it.
-            folder, _, last = name.rpartition("/")
-            if last == "all" and len(tree.get(folder, [])) == 1:
-                continue
+            charset = Charset(name, codepoints, 0, f"other/{Path(name).stem}")
+        elif files == [CHARSETS_DIR / f"{name}.txt"]:
             depth = name.count("/")
-            if files == [CHARSETS_DIR / name / "all.txt"]:
-                save_as = f"{name}/all"
-            elif files == [CHARSETS_DIR / f"{name}.txt"]:
-                save_as = name
-            else:
-                save_as = None  # a folder of several lists
-        charsets.append(Charset(name, codepoints, depth, save_as))
+            charset = Charset(files[0].as_posix(), codepoints, depth, name)
+        elif len(files) > 1:
+            charset = Charset(f"{name}/", codepoints, name.count("/"), None)
+        else:
+            continue  # the list itself says it all
+        charsets.append(charset)
     return charsets
 
 

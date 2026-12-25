@@ -1,8 +1,7 @@
 """Character lists and code point helpers.
 
-A list is a UTF-8 text file with one character per line. A charset is named by
-the path of a list, or of a folder, which stands for every list in it. The
-built-in lists are in data/charsets/.
+A list is a UTF-8 text file with one character per line. The built-in lists are
+in data/charsets/, one folder per region and standard.
 """
 
 import unicodedata
@@ -54,35 +53,30 @@ def read_charset(path: Path) -> list[int]:
     return sorted(codepoints)
 
 
-def lists_in(charset: str | Path) -> list[Path]:
-    """The list files `charset` stands for. Raises if it is neither a .txt file
-    nor a folder that holds some."""
-    path = Path(charset)
+def check_list(path: Path) -> None:
+    """Raise unless `path` is a list file."""
     if path.is_dir():
-        files = sorted(path.rglob("*.txt"))
-    else:
-        files = [path] if path.suffix == ".txt" and path.is_file() else []
-    if not files:
+        raise ValueError(f"{path} is a folder: name the .txt lists in it")
+    if path.suffix != ".txt" or not path.is_file():
         raise ValueError(
-            f"{str(charset)!r} is not a .txt list or a folder of them (the "
-            f"built-in lists are in {CHARSETS_DIR}/)"
+            f"{str(path)!r} is not a .txt list (the built-in ones are in "
+            f"{CHARSETS_DIR}/)"
         )
-    return files
 
 
-def load_charset(*charsets: str | Path) -> list[int]:
-    """Sorted union of the lists of `charsets`."""
+def load_charset(*lists: str | Path) -> list[int]:
+    """Sorted union of `lists`."""
     codepoints: set[int] = set()
-    for charset in charsets:
-        for file in lists_in(charset):
-            codepoints.update(read_charset(file))
+    for path in map(Path, lists):
+        check_list(path)
+        codepoints.update(read_charset(path))
     return sorted(codepoints)
 
 
 def charset_tree(others: Sequence[str] = ()) -> dict[str, list[Path]]:
     """Every folder and list of CHARSETS_DIR by its name there, such as `jp`,
     `jp/jis` and `jp/jis/l1`, parents before children, with the files it stands
-    for. Then those of `others` that are somewhere else, by their own path."""
+    for. Then the lists of `others` that are somewhere else, by their own path."""
     tree: dict[str, list[Path]] = {}
     for file in sorted(CHARSETS_DIR.rglob("*.txt")):
         parts = file.relative_to(CHARSETS_DIR).with_suffix("").parts
@@ -91,5 +85,6 @@ def charset_tree(others: Sequence[str] = ()) -> dict[str, list[Path]]:
     tree = dict(sorted(tree.items(), key=lambda item: item[0].split("/")))
     for charset in others:
         if not Path(charset).is_relative_to(CHARSETS_DIR):
-            tree[charset] = lists_in(charset)
+            check_list(Path(charset))
+            tree[charset] = [Path(charset)]
     return tree

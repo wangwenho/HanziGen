@@ -1,5 +1,7 @@
 """Output locations. No other module builds output paths.
 
+`<name>` is the name of the config file, without `.yaml`.
+
     outputs/<name>/
     ├── analyze/           written by `analyze`: coverage.json and character lists
     ├── splits/            train.txt, val.txt, split.json

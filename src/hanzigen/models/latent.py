@@ -48,7 +48,8 @@ def measure_stats(vqvae: VQModel, batches: Iterable[torch.Tensor]) -> LatentStat
     device = next(vqvae.parameters()).device
     count, total, squares = 0, 0.0, 0.0
     for images in batches:
-        latents = encode(vqvae, images.to(device)).double()
+        # Summed in float64 on the CPU, which Apple GPUs cannot do.
+        latents = encode(vqvae, images.to(device)).cpu().double()
         count += latents.numel()
         total += latents.sum().item()
         squares += latents.square().sum().item()

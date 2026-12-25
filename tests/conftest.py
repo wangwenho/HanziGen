@@ -1,6 +1,7 @@
 """Tiny fonts built on the fly, so the repository needs no font file."""
 
 import json
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
@@ -63,6 +64,16 @@ def charsets(tmp_path: Path) -> None:
 def any_folder(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests work in folders of their own, not in the project folder."""
     monkeypatch.setattr(app, "in_project_dir", lambda: True)
+
+
+@pytest.fixture(autouse=True)
+def no_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing reference font is downloaded by itself: not in a test."""
+
+    def refuse(*_: object, **__: object) -> None:
+        raise AssertionError("a test tried to download something")
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
 
 
 def box_glyph(box: Box | None):

@@ -9,7 +9,7 @@ from typing import Any
 
 from hanzigen.config import Config
 from hanzigen.files import read_json, write_json
-from hanzigen.fonts.jigmo import check_reference
+from hanzigen.fonts.jigmo import ensure_reference
 from hanzigen.fonts.stack import FontStack
 from hanzigen.models.architecture import read_architecture
 from hanzigen.paths import RunPaths, StagePaths
@@ -138,7 +138,7 @@ def check_model(config: Config) -> None:
             f"no finished model in {paths.model_dir}. Run train-vqvae and "
             "train-ldm first."
         )
-    check_reference(config.font.reference)
+    ensure_reference(config.font.reference)
     check_record(
         config.model_dump(mode="json") | {"font_files": font_files(config)},
         unet_stage.finished,

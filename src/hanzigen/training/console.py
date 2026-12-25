@@ -13,6 +13,9 @@ import lightning.pytorch  # noqa: F401  (sets its own log level when imported)
 for name in ("lightning.pytorch", "lightning.fabric"):
     logging.getLogger(name).setLevel(logging.WARNING)
 
+# MLflow's logger says so when it makes the experiment of a new name.
+logging.getLogger("lightning.pytorch.loggers.mlflow").setLevel(logging.ERROR)
+
 # Warnings about what is meant to be so here.
 for message in (
     # `train/<stage>` holds the record and the previews next to the checkpoints.

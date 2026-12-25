@@ -35,6 +35,7 @@ from hanzigen.fonts.license import check_family_name, license_files
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 from hanzigen.paths import RunPaths
+from hanzigen.terminal import say
 from hanzigen.training.record import check_glyphs, check_model
 
 MAX_GLYPHS = 65535  # the most glyphs a TrueType font can hold
@@ -101,24 +102,25 @@ def package(config: Config) -> None:
         with written_whole(path) as partial:
             font.save(partial)
         written.append(path)
-        print(f"{path}: {len(codepoints):,} characters added")
+        say("package", f"{len(codepoints):,} characters added -> {path}")
     for license_file in license_files(base):
         with written_whole(output / license_file.name) as partial:
             shutil.copyfile(license_file, partial)
 
     if len(outlines) > len(new):
-        print(f"{len(outlines) - len(new):,} outlines skipped: the font has them")
+        skipped = len(outlines) - len(new)
+        say("package", f"{skipped:,} outlines skipped: the font has them")
     if empty:
         examples = "".join(chr(c) for c in empty[:10])
-        print(f"Warning: {len(empty):,} glyphs have no outline ({examples})")
+        say("package", f"warning: {len(empty):,} glyphs have no outline ({examples})")
     volume = re.compile(rf"{re.escape(family)}(-\d+)?{re.escape(base.suffix)}")
     stale = sorted(
         p for p in set(output.iterdir()) - set(written) if volume.fullmatch(p.name)
     )
     if stale:
         names = ", ".join(path.name for path in stale)
-        print(f"Warning: from an earlier run, not updated: {names}")
-    print("Check the license of the original font before sharing the new one.")
+        say("package", f"warning: from an earlier run, not updated: {names}")
+    say("package", "check the license of the original font before sharing the new one")
 
 
 def _current_outlines(paths: RunPaths) -> dict[int, Path]:
@@ -145,9 +147,10 @@ def _current_outlines(paths: RunPaths) -> dict[int, Path]:
             "vectorize first."
         )
     if alone := svgs.keys() - pngs.keys():
-        print(
-            f"Note: {len(alone):,} outlines have no glyph image and are added as "
-            "they are. Delete their SVGs to leave them out."
+        say(
+            "package",
+            f"note: {len(alone):,} outlines have no glyph image and are added as "
+            "they are. Delete their SVGs to leave them out.",
         )
     return {int(stem.removeprefix("U+"), base=16): svg for stem, svg in svgs.items()}
 

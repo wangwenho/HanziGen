@@ -10,8 +10,6 @@ from fontTools.ttLib import TTFont
 from test_generate import drawn, trained  # noqa: F401  (fixture)
 from test_training import config, run  # noqa: F401  (fixture)
 
-from hanzigen.cli import main
-from hanzigen.config import load_config
 from hanzigen.fonts import package
 from hanzigen.fonts.license import declared_names
 from hanzigen.fonts.render import GlyphRenderer
@@ -134,7 +132,7 @@ def test_a_tracing_stopped_halfway_is_done_again(
     assert run("package", outlines) == 1
     assert "vectorize did not finish" in capsys.readouterr().err
     assert run("vectorize", outlines) == 0  # the settings of before
-    assert "1 glyphs to trace" in capsys.readouterr().out
+    assert "1 to trace" in capsys.readouterr().out
 
 
 def test_the_license_goes_with_the_font(outlines: Path) -> None:
@@ -252,7 +250,7 @@ def test_run_goes_from_nothing_to_a_font(
     assert run("run", trained) == 0  # again: everything is skipped or rebuilt
     output = capsys.readouterr().out
     assert "already trained" in output
-    assert "0 glyphs to draw" in output
+    assert "0 to draw" in output
 
 
 def test_run_refuses_a_font_it_could_not_package_before_training(
@@ -270,35 +268,6 @@ def test_run_refuses_a_font_it_could_not_package_before_training(
     assert not Path("outputs").exists()
 
 
-def test_init_writes_every_setting_for_the_font(
-    config: Path,  # noqa: F811
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    target = next(Path().rglob("target*.ttf"))
-
-    assert main(["init", str(target), "--name", "mine"]) == 0
-
-    path = Path("configs/mine.yaml")
-    written = load_config(path)
-    assert written.name == "mine"
-    assert written.font.target == target
-    assert "#" not in path.read_text(encoding="utf-8")
-    assert not list(Path("configs").glob("*.json"))  # nothing but the config
-
-    assert main(["init", str(target), "--name", "mine"]) == 1
-    assert "already exists" in capsys.readouterr().err
-
-
-def test_init_names_the_config_after_the_font(
-    config: Path,  # noqa: F811
-) -> None:
-    target = next(Path().rglob("target*.ttf"))
-
-    assert main(["init", str(target)]) == 0
-
-    assert load_config(Path("configs/target.yaml")).name == "target"
-
-
 def test_changed_tracing_settings_trace_again(
     trained: Path,  # noqa: F811
     capsys: pytest.CaptureFixture[str],
@@ -306,7 +275,7 @@ def test_changed_tracing_settings_trace_again(
     assert run("generate", trained) == 0
     assert run("vectorize", trained) == 0
     assert run("vectorize", trained) == 0
-    assert "0 glyphs to trace" in capsys.readouterr().out
+    assert "0 to trace" in capsys.readouterr().out
 
     assert run("vectorize", trained, "--vectorize.tolerance-px", "1.0") == 0
-    assert "1 glyphs to trace" in capsys.readouterr().out
+    assert "1 to trace" in capsys.readouterr().out

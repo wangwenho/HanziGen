@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
+import tyro
 import yaml
 from pydantic import (
     AfterValidator,
@@ -24,12 +25,15 @@ from pydantic import (
     model_validator,
 )
 
-from hanzigen.charsets import CHARSETS_DIR, lists_in
+from hanzigen.charsets import CHARSETS_DIR, check_list
 from hanzigen.models.architecture import size_step
 from hanzigen.seeds import SCORE_SEED
 
+# Stands for the font of your own: the one setting that has to be changed.
+TARGET_PLACEHOLDER = Path("data/fonts/<your-font>")
 
-def _file_name(value: str) -> str:
+
+def file_name(value: str) -> str:
     value = value.strip()
     if value in ("", ".", "..") or re.search(r'[\\/:*?"<>|\x00-\x1f]', value):
         raise ValueError(
@@ -39,7 +43,7 @@ def _file_name(value: str) -> str:
     return value
 
 
-FileName = Annotated[str, AfterValidator(_file_name)]
+FileName = Annotated[str, AfterValidator(file_name)]
 
 
 class Section(BaseModel):
@@ -51,7 +55,7 @@ class Section(BaseModel):
 class FontConfig(Section):
     """The fonts."""
 
-    target: Path
+    target: Path = TARGET_PLACEHOLDER
     """The font to complete: a font file, or a folder that holds it."""
     reference: Path = Path("data/fonts/jigmo")
     """The font that gives each character its structure."""
@@ -91,8 +95,10 @@ class DataConfig(Section):
 class HardwareConfig(Section):
     """Devices and speed; none of these changes the result."""
 
-    gpus: Annotated[list[NonNegativeInt], Field(min_length=1)] = [0]
-    """GPUs to use, from 0; training uses all of them, other steps the first."""
+    accelerator: Literal["auto", "cuda", "mps", "cpu"] = "auto"
+    """What to run on; auto takes an NVIDIA GPU, else an Apple GPU, else the CPU."""
+    devices: Annotated[list[NonNegativeInt], Field(min_length=1)] = [0]
+    """NVIDIA GPUs to use, from 0: training uses all, other steps the first."""
     save_memory: bool = False
     """Use less GPU memory in stage 1, at the cost of speed."""
     compile: bool = True
@@ -100,12 +106,12 @@ class HardwareConfig(Section):
     num_workers: NonNegativeInt = 4
     """Worker processes that render glyphs and trace outlines."""
 
-    @field_validator("gpus", mode="before", json_schema_input_type=int | list[int])
+    @field_validator("devices", mode="before", json_schema_input_type=int | list[int])
     @classmethod
     def _allow_a_single_gpu(cls, value: object) -> object:
         return [value] if isinstance(value, int) else value
 
-    @field_validator("gpus")
+    @field_validator("devices")
     @classmethod
     def _each_gpu_once(cls, value: list[int]) -> list[int]:
         if len(set(value)) != len(value):
@@ -192,8 +198,10 @@ class EvaluateConfig(Section):
 class GenerateConfig(Section):
     """Drawing the missing glyphs."""
 
-    charset: Path = CHARSETS_DIR / "unicode" / "core2020"
-    """Characters wanted: a .txt list or a folder of them, as in data/charsets/."""
+    charsets: Annotated[list[Path], Field(min_length=1)] = [
+        CHARSETS_DIR / "unicode" / "core2020" / "all.txt"
+    ]
+    """Characters wanted: .txt lists, one character per line, as in data/charsets/."""
     batch_size: PositiveInt = 16
     """Glyphs drawn at once."""
     sample_steps: PositiveInt = 50
@@ -201,10 +209,11 @@ class GenerateConfig(Section):
     seed: int = 2027
     """Seed of the noise each glyph starts from."""
 
-    @field_validator("charset")
+    @field_validator("charsets")
     @classmethod
-    def _a_list_or_a_folder(cls, value: Path) -> Path:
-        lists_in(value)  # raises if there is no list
+    def _each_is_a_list(cls, value: list[Path]) -> list[Path]:
+        for path in value:
+            check_list(path)
         return value
 
 
@@ -231,9 +240,9 @@ class PackageConfig(Section):
 class Config(Section):
     """The settings of one run."""
 
-    name: FileName
-    """Names the output folder outputs/<name>/ and the MLflow experiment."""
-    font: FontConfig
+    name: Annotated[FileName, tyro.conf.Suppress] = "my-project"
+    """The name of the config file: names outputs/<name>/ and the experiment."""
+    font: FontConfig = Field(default_factory=FontConfig)
     data: DataConfig = Field(default_factory=DataConfig)
     hardware: HardwareConfig = Field(default_factory=HardwareConfig)
     vqvae: VQVAEConfig = Field(default_factory=VQVAEConfig)
@@ -245,13 +254,15 @@ class Config(Section):
 
     @model_validator(mode="after")
     def _batches_split_between_gpus(self) -> Self:
-        gpus = len(self.hardware.gpus)
+        if self.hardware.accelerator in ("mps", "cpu"):
+            return self  # `hardware.devices` is not used
+        gpus = len(self.hardware.devices)
         for name in ("vqvae", "ldm"):
             batch_size = getattr(self, name).batch_size
             if batch_size % gpus:
                 raise ValueError(
                     f"{name}.batch_size is {batch_size}, which {gpus} GPUs "
-                    "(hardware.gpus) cannot share evenly"
+                    "(hardware.devices) cannot share evenly"
                 )
         return self
 
@@ -268,4 +279,13 @@ class Config(Section):
 
 
 def load_config(path: Path) -> Config:
-    return Config.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    """The settings in `path`, named after the file."""
+    content = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if isinstance(content, dict):
+        if "name" in content:
+            raise ValueError(
+                "`name` is not a setting: the file name names the outputs. "
+                "Delete the line."
+            )
+        content |= {"name": path.stem}
+    return Config.model_validate(content)

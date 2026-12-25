@@ -36,7 +36,7 @@ def trained(
         "".join(f"{chr(c)}\n" for c in CHARACTERS) + "百\n千\n", encoding="utf-8"
     )
     settings = yaml.safe_load(config.read_text())
-    settings["generate"] = {"charset": "chars.txt", "sample_steps": 2}
+    settings["generate"] = {"charsets": ["chars.txt"], "sample_steps": 2}
     config.write_text(yaml.safe_dump(settings))
     assert run("train-vqvae", config) == 0
     assert run("train-ldm", config) == 0
@@ -56,7 +56,9 @@ def test_the_missing_glyphs_are_drawn_once(
     before = Path("outputs/demo/glyphs/png/U+767E.png").stat().st_mtime_ns
 
     assert run("generate", trained) == 0
-    assert "0 glyphs to draw" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "0 to draw, 1 already there" in output
+    assert "delete their PNGs" in output
     assert Path("outputs/demo/glyphs/png/U+767E.png").stat().st_mtime_ns == before
 
 
@@ -65,7 +67,7 @@ def test_a_charset_given_as_a_flag_replaces_the_one_in_the_file(
 ) -> None:
     Path("other.txt").write_text("一\n百\n", encoding="utf-8")  # 一 is in the font
 
-    assert run("generate", trained, "--generate.charset", "other.txt") == 0
+    assert run("generate", trained, "--generate.charsets", "other.txt") == 0
 
     assert drawn() == ["U+767E.png"]
 
@@ -94,24 +96,17 @@ def test_changed_settings_are_refused(
     assert message in capsys.readouterr().err
 
 
-def test_a_deleted_glyph_is_drawn_again_with_another_seed(
-    trained: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_drawn_glyphs_are_kept_until_deleted(trained: Path) -> None:
     assert run("generate", trained) == 0
     png = Path("outputs/demo/glyphs/png/U+767E.png")
     before = png.read_bytes()
-    assert run("generate", trained) == 0
-    assert "another seed" not in capsys.readouterr().out
 
     assert run("generate", trained, "--generate.seed", "1") == 0
-    assert png.read_bytes() == before  # drawn glyphs are kept
-    assert "1 of those were drawn with another seed" in capsys.readouterr().out
+    assert png.read_bytes() == before
 
     png.unlink()
     assert run("generate", trained, "--generate.seed", "1") == 0
-    assert png.is_file()
-    assert run("generate", trained, "--generate.seed", "1") == 0
-    assert "another seed" not in capsys.readouterr().out
+    assert png.read_bytes() != before
 
 
 def test_another_vqvae_is_refused(

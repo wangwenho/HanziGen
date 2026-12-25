@@ -1,17 +1,18 @@
+import socket
 from pathlib import Path
 
 import pytest
 
 from hanzigen.cli import COMMANDS, app, main, parse_args
-from hanzigen.config import Config
+from hanzigen.config import Config, load_config
+from hanzigen.fonts import jigmo
 
 
 @pytest.fixture
 def config_path(tmp_path: Path) -> Path:
-    path = tmp_path / "config.yaml"
+    path = tmp_path / "my-font.yaml"
     path.write_text(
-        "name: my-font\nfont:\n  target: fonts/my-font\nldm:\n  batch_size: 8\n",
-        encoding="utf-8",
+        "font:\n  target: fonts/my-font\nldm:\n  batch_size: 8\n", encoding="utf-8"
     )
     return path
 
@@ -30,8 +31,9 @@ def test_priority_flag_over_yaml_over_default(config_path: Path) -> None:
     assert command == "train-ldm"
     assert isinstance(config, Config)
     assert config.ldm.batch_size == 4  # flag
-    assert config.name == "my-font"  # YAML
+    assert config.font.target == Path("fonts/my-font")  # YAML
     assert config.ldm.epochs == 200  # default
+    assert config.name == "my-font"  # the name of the file
 
 
 def test_yaml_kept_without_flags(config_path: Path) -> None:
@@ -41,11 +43,10 @@ def test_yaml_kept_without_flags(config_path: Path) -> None:
     assert config.ldm.batch_size == 8
 
 
-def test_flags_alone_are_enough() -> None:
-    _, config = parse_args(["analyze", "--name", "a", "--font.target", "fonts/a"])
-
-    assert isinstance(config, Config)
-    assert config.font.target == Path("fonts/a")
+def test_commands_without_a_config() -> None:
+    assert parse_args(["ui"]) == ("ui", 5000)
+    assert parse_args(["ui", "--port", "8000"]) == ("ui", 8000)
+    assert parse_args(["init", "--config", "a.yaml"]) == ("init", Path("a.yaml"))
 
 
 def test_version_is_printed(capsys: pytest.CaptureFixture[str]) -> None:
@@ -56,17 +57,13 @@ def test_version_is_printed(capsys: pytest.CaptureFixture[str]) -> None:
 def test_ctrl_c_ends_quietly(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def interrupted() -> None:
+    def interrupted(_: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setitem(COMMANDS, "fetch", app.Command("", interrupted))
+    monkeypatch.setitem(COMMANDS, "ui", app.Command("", interrupted))
 
-    assert main(["fetch"]) == 130
+    assert main(["ui"]) == 130
     assert "Interrupted" in capsys.readouterr().err
-
-
-def test_fetch_needs_no_config() -> None:
-    assert parse_args(["fetch"]) == ("fetch", None)
 
 
 def test_help_lists_every_command(capsys: pytest.CaptureFixture[str]) -> None:
@@ -85,26 +82,31 @@ def test_commands_run_in_the_project_folder_only(
     monkeypatch.undo()
     monkeypatch.chdir(tmp_path)
 
-    assert run_and_exit(["fetch"]) == 2
+    assert run_and_exit(["ui"]) == 2
     assert f"cd {app.PROJECT_DIR}" in capsys.readouterr().err
     assert run_and_exit(["train-ldm", "--help"]) == 0
 
     monkeypatch.chdir(app.PROJECT_DIR)
-    assert parse_args(["fetch"]) == ("fetch", None)
+    assert parse_args(["ui"]) == ("ui", 5000)
 
 
 def test_command_help_lists_flags(capsys: pytest.CaptureFixture[str]) -> None:
     assert run_and_exit(["train-ldm", "--help"]) == 0
-    assert "--ldm.batch-size" in capsys.readouterr().out
+
+    output = capsys.readouterr().out
+    assert "--ldm.batch-size" in output
+    assert "--name" not in output  # the file name is the name
 
 
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
         (["nope"], "invalid choice"),
-        (["analyze"], "--font.target"),
+        (["fetch"], "invalid choice"),
+        (["analyze"], "--config is required"),
+        (["init"], "--config"),
         (["analyze", "--config", "nope.yaml"], "cannot load nope.yaml"),
-        (["fetch", "--nope"], "unrecognized arguments"),
+        (["ui", "--nope"], "unrecognized arguments"),
     ],
 )
 def test_bad_command_line(
@@ -123,3 +125,67 @@ def test_invalid_flag_value_is_rejected(
 
     assert run_and_exit(argv) == 2
     assert "greater than 0" in capsys.readouterr().err
+
+
+@pytest.fixture
+def downloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, charsets: None
+) -> list[bool]:
+    """Work in `tmp_path`, and note each time Jigmo is asked for."""
+    monkeypatch.chdir(tmp_path)
+    asked: list[bool] = []
+    monkeypatch.setattr(jigmo, "ensure_jigmo", lambda: asked.append(True))
+    return asked
+
+
+def test_init_writes_a_config_and_downloads_jigmo(
+    downloads: list[bool], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = Path("configs/my-project.yaml")
+
+    assert main(["init", "--config", str(path)]) == 0
+
+    assert load_config(path) == Config()
+    assert downloads == [True]
+    assert f"set font.target in {path}" in capsys.readouterr().out
+
+
+def test_init_again_keeps_the_config(
+    downloads: list[bool], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = Path("mine.yaml")
+    path.write_text("font:\n  target: mine\n", encoding="utf-8")
+
+    assert main(["init", "--config", str(path)]) == 0
+
+    assert path.read_text(encoding="utf-8") == "font:\n  target: mine\n"
+    assert downloads == [True]
+    assert "kept mine.yaml" in capsys.readouterr().out
+
+
+def test_init_takes_a_yaml_file(
+    downloads: list[bool], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["init", "--config", "my-project"]) == 1
+    assert ".yaml" in capsys.readouterr().err
+    assert not Path("my-project").exists()
+
+
+def test_the_font_of_the_template_has_to_be_set(
+    downloads: list[bool], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["init", "--config", "my-project.yaml"]) == 0
+
+    assert run_and_exit(["analyze", "--config", "my-project.yaml"]) == 2
+    assert "set font.target in my-project.yaml" in capsys.readouterr().err
+
+
+def test_ui_refuses_a_port_in_use(capsys: pytest.CaptureFixture[str]) -> None:
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+
+        assert main(["ui", "--port", str(port)]) == 1
+
+    assert "in use" in capsys.readouterr().err

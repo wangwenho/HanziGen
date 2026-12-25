@@ -1,6 +1,6 @@
 """Which devices the steps run on."""
 
-from typing import Any
+from typing import Any, Literal
 
 import torch
 
@@ -13,47 +13,67 @@ from hanzigen.config import HardwareConfig
 MULTI_GPU_STRATEGY = "ddp_spawn"
 
 
-def check_gpus(hardware: HardwareConfig) -> None:
-    """Raise if a GPU of `hardware.gpus` does not exist. Without CUDA they are
-    ignored."""
-    if not torch.cuda.is_available():
+def accelerator(hardware: HardwareConfig) -> Literal["cuda", "mps", "cpu"]:
+    """What `hardware.accelerator` stands for on this machine. Raises if it names
+    one this machine does not have, rather than falling back to the CPU."""
+    wanted = hardware.accelerator
+    if wanted == "cpu":
+        return "cpu"
+    if wanted in ("auto", "cuda") and torch.cuda.is_available():
+        return "cuda"
+    if wanted in ("auto", "mps") and torch.backends.mps.is_available():
+        return "mps"
+    if wanted == "auto":
+        return "cpu"
+    raise ValueError(
+        f"hardware.accelerator is {wanted}, which PyTorch cannot use on this "
+        "machine. Set it to auto, or check the driver and the installed build."
+    )
+
+
+def check_devices(hardware: HardwareConfig) -> None:
+    """Raise if the accelerator, or a GPU of `hardware.devices`, does not exist."""
+    if accelerator(hardware) != "cuda":
         return
     count = torch.cuda.device_count()
-    missing = [gpu for gpu in hardware.gpus if gpu >= count]
+    missing = [gpu for gpu in hardware.devices if gpu >= count]
     if missing:
         raise ValueError(
-            f"hardware.gpus lists {missing}, but there are {count} GPUs "
+            f"hardware.devices lists {missing}, but there are {count} GPUs "
             f"(0 to {count - 1})"
         )
 
 
 def device(hardware: HardwareConfig) -> torch.device:
-    """Where everything but the training itself runs: the first of
-    `hardware.gpus`, or the CPU without CUDA."""
-    check_gpus(hardware)
-    if not torch.cuda.is_available():
-        return torch.device("cpu")
-    return torch.device("cuda", hardware.gpus[0])
+    """Where everything but the training itself runs: on CUDA, the first of
+    `hardware.devices`."""
+    check_devices(hardware)
+    kind = accelerator(hardware)
+    if kind == "cuda":
+        return torch.device("cuda", hardware.devices[0])
+    return torch.device(kind)
 
 
 def describe(hardware: HardwareConfig) -> str:
     """The devices a training runs on, by name."""
-    if not torch.cuda.is_available():
-        return "the CPU, as there is no NVIDIA GPU: this is very slow"
-    return ", ".join(torch.cuda.get_device_name(gpu) for gpu in hardware.gpus)
+    match accelerator(hardware):
+        case "cuda":
+            return ", ".join(map(torch.cuda.get_device_name, hardware.devices))
+        case "mps":
+            return "Apple GPU (MPS)"
+        case "cpu":
+            return "CPU (very slow)"
 
 
 def trainer_options(hardware: HardwareConfig) -> dict[str, Any]:
-    """The devices of the Trainer. Without CUDA, `hardware.gpus` is ignored."""
-    if not torch.cuda.is_available():
-        return {"accelerator": "auto", "devices": 1}
-    if len(hardware.gpus) == 1:
-        return {"accelerator": "auto", "devices": hardware.gpus}
-    return {
-        "accelerator": "gpu",
-        "devices": hardware.gpus,
-        "strategy": MULTI_GPU_STRATEGY,
-    }
+    """The devices of the Trainer. Only CUDA uses `hardware.devices`."""
+    kind = accelerator(hardware)
+    if kind != "cuda":
+        return {"accelerator": kind, "devices": 1}
+    options: dict[str, Any] = {"accelerator": kind, "devices": hardware.devices}
+    if len(hardware.devices) > 1:
+        options["strategy"] = MULTI_GPU_STRATEGY
+    return options
 
 
 def processes(hardware: HardwareConfig) -> int:

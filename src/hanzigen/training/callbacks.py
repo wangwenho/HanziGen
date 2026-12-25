@@ -5,6 +5,7 @@ on the first process only (`trainer.is_global_zero`). Nothing here may wait for
 the other processes: the others go on training while the first writes.
 """
 
+import time
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -15,6 +16,7 @@ from lightning.pytorch.loggers import MLFlowLogger
 
 from hanzigen.dataset.pairs import GlyphBatch
 from hanzigen.seeds import derived_seed
+from hanzigen.terminal import Bar, say
 from hanzigen.training import console  # noqa: F401  (quietens Lightning)
 from hanzigen.training.grid import save_grid
 
@@ -37,6 +39,77 @@ class SeedEachEpoch(L.Callback):
     def on_train_epoch_start(self, trainer: L.Trainer, pl_module: L.LightningModule):
         epoch, rank = trainer.current_epoch, trainer.global_rank
         torch.manual_seed(derived_seed(self.seed, "noise", epoch, rank))
+
+
+class EpochReport(L.Callback):
+    """A line per epoch, and in a terminal a bar for the one under way. With
+    `score_every`, the line of a scored epoch has its LPIPS."""
+
+    def __init__(self, step: str, score_every: int | None = None):
+        self.step = step
+        self.score_every = score_every
+        self.bar: Bar | None = None  # made in the process that trains
+
+    def on_train_epoch_start(self, trainer: L.Trainer, pl_module: L.LightningModule):
+        self.started = time.monotonic()
+        self.loss = torch.zeros((), device=pl_module.device)
+        self.batches = 0
+        if trainer.is_global_zero:
+            total = int(trainer.num_training_batches)
+            self.bar = Bar(self.step, total, self._epoch(trainer), heartbeat=False)
+
+    def on_train_batch_end(
+        self,
+        trainer: L.Trainer,
+        pl_module: L.LightningModule,
+        outputs: Any,
+        batch: Any,
+        batch_idx: int,
+    ) -> None:
+        self.loss += outputs["loss"].detach()
+        self.batches += 1
+        if self.bar:
+            self.bar.advance()
+
+    def on_validation_start(self, trainer: L.Trainer, pl_module: L.LightningModule):
+        if self.bar:
+            self.bar.describe(f"{self._epoch(trainer)} validating")
+
+    def on_train_epoch_end(self, trainer: L.Trainer, pl_module: L.LightningModule):
+        self._close()
+        if not trainer.is_global_zero:
+            return
+        metrics = trainer.callback_metrics
+        values = [f"loss {self.loss.item() / self.batches:.4f}"]
+        if "val/loss" in metrics:
+            values.append(f"val {metrics['val/loss'].item():.4f}")
+        # The metrics keep the last score, so only say it when it is new.
+        if self.score_every and self._scored(trainer) and "val/lpips" in metrics:
+            values.append(f"lpips {metrics['val/lpips'].item():.4f}")
+        minutes, seconds = divmod(round(time.monotonic() - self.started), 60)
+        values.append(f"{minutes}m{seconds:02d}s")
+        say(self.step, f"{self._epoch(trainer)}  {'  '.join(values)}")
+
+    def on_exception(
+        self,
+        trainer: L.Trainer,
+        pl_module: L.LightningModule,
+        exception: BaseException,
+    ) -> None:
+        self._close()
+
+    def _close(self) -> None:
+        if self.bar:
+            self.bar.close()
+            self.bar = None
+
+    def _epoch(self, trainer: L.Trainer) -> str:
+        return f"{trainer.current_epoch + 1}/{trainer.max_epochs}"
+
+    def _scored(self, trainer: L.Trainer) -> bool:
+        epoch = trainer.current_epoch + 1
+        assert self.score_every
+        return epoch % self.score_every == 0 or epoch == trainer.max_epochs
 
 
 class Previews(Protocol):

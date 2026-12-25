@@ -25,7 +25,7 @@ from torchmetrics.image import (
 )
 from torchvision.transforms.functional import to_pil_image
 
-from hanzigen import metrics
+from hanzigen import hardware, metrics
 from hanzigen.charsets import read_charset
 from hanzigen.config import Config
 from hanzigen.dataset.pairs import GlyphPairDataset
@@ -34,6 +34,7 @@ from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 from hanzigen.inference.drawer import load_drawer
 from hanzigen.paths import RunPaths
+from hanzigen.terminal import Bar, say
 from hanzigen.training.record import check_model
 
 METRICS = ("lpips", "psnr", "ssim")
@@ -54,6 +55,10 @@ def evaluate(config: Config) -> None:
 
     codepoints = read_charset(paths.split_file("val"))
     dataset = GlyphPairDataset(codepoints, target, reference)
+    say(
+        "evaluate",
+        f"{len(dataset):,} validation glyphs on {hardware.describe(config.hardware)}",
+    )
     scores, fid_score = _score(config, paths, dataset, draw, lpips, fid)
     means = {
         metric: fmean(score[metric] for score in scores.values()) for metric in METRICS
@@ -63,18 +68,19 @@ def evaluate(config: Config) -> None:
         "scores": {**means, "fid": fid_score},
         "per_glyph": {f"U+{c:04X}": s for c, s in scores.items()},
     }
-    print(
-        f"{len(scores):,} glyphs: LPIPS {means['lpips']:.4f}, PSNR "
-        f"{means['psnr']:.2f}, SSIM {means['ssim']:.4f}, FID {fid_score:.2f}"
+    say(
+        "evaluate",
+        f"LPIPS {means['lpips']:.4f}  PSNR {means['psnr']:.2f}  SSIM "
+        f"{means['ssim']:.4f}  FID {fid_score:.2f}",
     )
     if len(scores) < options.fid_features:
-        print(
-            f"  The FID comes from fewer glyphs than the {options.fid_features} "
-            "features: compare it only with FIDs of the same glyphs, or lower "
-            "evaluate.fid_features."
+        say(
+            "evaluate",
+            f"FID from fewer glyphs than the {options.fid_features} features: "
+            "compare it only on the same glyphs",
         )
     write_json(paths.metrics_file, report)
-    print(f"Results in {paths.evaluate_dir}")
+    say("evaluate", f"done -> {paths.evaluate_dir}")
 
 
 def _score(
@@ -97,21 +103,24 @@ def _score(
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
     scores: dict[int, dict[str, float]] = {}
-    for batch in loader:
-        codepoints = batch["codepoint"].tolist()
-        drawn = draw(batch["reference"], codepoints)
-        truth = batch["target"].to(drawn.device)
-        values = _metrics(drawn, truth, lpips.to(drawn.device))
-        fid.to(drawn.device)
-        fid.update(metrics.unit_rgb(truth), real=True)
-        fid.update(metrics.unit_rgb(drawn), real=False)
-        for i, codepoint in enumerate(codepoints):
-            scores[codepoint] = {metric: values[metric][i] for metric in METRICS}
-            name = f"U+{codepoint:04X}.png"
-            for kind, image in (("gen", drawn[i]), ("gt", batch["target"][i])):
-                with written_whole(folders[kind] / name) as partial:
-                    to_pil_image((image.cpu() + 1) / 2).save(partial, format="PNG")
-        print(f"{len(scores):,}/{len(dataset):,}", flush=True)
+    with Bar("evaluate", len(dataset), "drawing") as bar:
+        for batch in loader:
+            codepoints = batch["codepoint"].tolist()
+            drawn = draw(batch["reference"], codepoints)
+            truth = batch["target"].to(drawn.device)
+            values = _metrics(drawn, truth, lpips.to(drawn.device))
+            # The FID sums in float64, which Apple GPUs cannot do.
+            where = "cpu" if drawn.device.type == "mps" else drawn.device
+            fid.to(where)
+            fid.update(metrics.unit_rgb(truth).to(where), real=True)
+            fid.update(metrics.unit_rgb(drawn).to(where), real=False)
+            for i, codepoint in enumerate(codepoints):
+                scores[codepoint] = {metric: values[metric][i] for metric in METRICS}
+                name = f"U+{codepoint:04X}.png"
+                for kind, image in (("gen", drawn[i]), ("gt", batch["target"][i])):
+                    with written_whole(folders[kind] / name) as partial:
+                        to_pil_image((image.cpu() + 1) / 2).save(partial, format="PNG")
+            bar.advance(len(codepoints))
     fid_score = fid.compute().item()
     return scores, fid_score
 

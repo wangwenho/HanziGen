@@ -7,7 +7,6 @@ from hanzigen.charsets import (
     canonical,
     charset_tree,
     han_codepoints,
-    lists_in,
     load_charset,
     read_charset,
 )
@@ -15,10 +14,12 @@ from hanzigen.charsets import (
 REGIONS = ("tw", "cn", "hk", "jp", "kr")
 
 
-def built_in(name: str) -> Path:
-    """The folder or list called `name` in data/charsets/."""
+def built_in(name: str) -> list[Path]:
+    """The lists of the folder called `name` in data/charsets/, or the list."""
     folder = CHARSETS_DIR / name
-    return folder if folder.is_dir() else CHARSETS_DIR / f"{name}.txt"
+    if folder.is_dir():
+        return sorted(folder.rglob("*.txt"))
+    return [CHARSETS_DIR / f"{name}.txt"]
 
 
 @pytest.mark.parametrize(
@@ -44,11 +45,11 @@ def built_in(name: str) -> Path:
     ],
 )
 def test_built_in_size(name: str, codepoints: int) -> None:
-    assert len(load_charset(built_in(name))) == codepoints
+    assert len(load_charset(*built_in(name))) == codepoints
 
 
 def test_the_han_ideographs_are_those_of_unihan() -> None:
-    assert han_codepoints() == set(load_charset(CHARSETS_DIR / "unicode" / "unihan"))
+    assert han_codepoints() == set(load_charset(*built_in("unicode/unihan")))
 
 
 def test_tree_lists_folders_before_what_they_hold() -> None:
@@ -67,7 +68,7 @@ def test_tree_adds_only_what_is_elsewhere(tmp_path: Path) -> None:
     mine = tmp_path / "mine.txt"
     mine.write_text("一\n", encoding="utf-8")
 
-    tree = charset_tree([str(mine), str(CHARSETS_DIR / "jp")])
+    tree = charset_tree([str(mine), str(CHARSETS_DIR / "jp/joyo/all.txt")])
 
     assert list(tree) == [*charset_tree(), str(mine)]
 
@@ -82,7 +83,7 @@ def test_both_copies_of_big5_are_identical(level: str) -> None:
 
 @pytest.mark.parametrize("region", REGIONS)
 def test_every_region_has_a_folder(region: str) -> None:
-    assert lists_in(CHARSETS_DIR / region)
+    assert built_in(region)
 
 
 def test_every_standard_is_a_folder() -> None:
@@ -100,11 +101,11 @@ def test_every_standard_is_a_folder() -> None:
     ],
 )
 def test_lists_to_try_things_with(name: str, characters: int) -> None:
-    assert len(load_charset(CHARSETS_DIR / "demo" / name)) == characters
+    assert len(load_charset(CHARSETS_DIR / "demo" / name / "all.txt")) == characters
 
 
 def test_the_list_that_is_yours_to_edit() -> None:
-    path = CHARSETS_DIR / "custom" / "test"
+    path = CHARSETS_DIR / "custom" / "test" / "all.txt"
 
     assert load_charset(path) == sorted(map(ord, "南去經三國東來過五湖"))
 
@@ -112,10 +113,10 @@ def test_the_list_that_is_yours_to_edit() -> None:
 def test_overlapping_charsets_are_merged() -> None:
     l1, joyo = built_in("jp/jis/l1"), built_in("jp/joyo")
 
-    both = load_charset(l1, joyo)
+    both = load_charset(*l1, *joyo)
 
     assert len(both) == len(set(both))
-    assert len(both) < len(load_charset(l1)) + len(load_charset(joyo))
+    assert len(both) < len(load_charset(*l1)) + len(load_charset(*joyo))
 
 
 def test_canonical_maps_compatibility_ideographs() -> None:
@@ -128,16 +129,19 @@ def test_custom_file(tmp_path: Path) -> None:
     path.write_text("二\n一\n\n一\n", encoding="utf-8")
 
     assert load_charset(path) == [ord("一"), ord("二")]
-    assert load_charset(tmp_path) == [ord("一"), ord("二")]  # its folder too
 
 
-@pytest.mark.parametrize("name", ["nope.txt", "jp", "notes.md", "empty"])
-def test_what_holds_no_list_is_refused(tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize("name", ["nope.txt", "notes.md"])
+def test_what_is_not_a_list_is_refused(tmp_path: Path, name: str) -> None:
     (tmp_path / "notes.md").write_text("一\n", encoding="utf-8")
-    (tmp_path / "empty").mkdir()
 
     with pytest.raises(ValueError, match="not a .txt list"):
         load_charset(tmp_path / name)
+
+
+def test_a_folder_is_not_a_list(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="is a folder"):
+        load_charset(tmp_path)
 
 
 def test_custom_file_with_two_characters_on_a_line(tmp_path: Path) -> None:

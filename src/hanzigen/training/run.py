@@ -19,7 +19,7 @@ from hanzigen.dataset.pairs import GlyphPairDataset
 from hanzigen.dataset.split import load_or_create_splits
 from hanzigen.files import read_json
 from hanzigen.fonts.coverage import drawable_han, training_codepoints
-from hanzigen.fonts.jigmo import check_reference
+from hanzigen.fonts.jigmo import ensure_reference
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 from hanzigen.models.factory import (
@@ -30,8 +30,10 @@ from hanzigen.models.factory import (
 )
 from hanzigen.models.latent import LatentStats, measure_stats
 from hanzigen.paths import MLFLOW_ARTIFACTS, MLFLOW_URI, RunPaths, StagePaths
+from hanzigen.terminal import say, track
 from hanzigen.training.callbacks import (
     BestCheckpoint,
+    EpochReport,
     FastMatmul,
     PreviewImages,
     SeedEachEpoch,
@@ -52,12 +54,12 @@ from hanzigen.training.vqvae import VQVAEModule
 def train_vqvae(config: Config) -> None:
     paths = RunPaths(config.name)
     stage = paths.stage("vqvae")
-    check_reference(config.font.reference)
+    ensure_reference(config.font.reference)
     record = make_record(config, "vqvae")
     if _already_trained(record, stage, "vqvae"):
         return
-    hardware.check_gpus(config.hardware)
-    data = _load_data(config, config.vqvae, paths)
+    hardware.check_devices(config.hardware)
+    data = _load_data(config, config.vqvae, paths, "vqvae")
 
     L.seed_everything(config.vqvae.seed, workers=True)
     module = VQVAEModule(
@@ -67,16 +69,17 @@ def train_vqvae(config: Config) -> None:
         epochs=config.vqvae.epochs,
         save_memory=config.hardware.save_memory,
     )
-    _fit(config, config.vqvae, record, stage, module, data, "val/loss")
+    report = EpochReport("vqvae")
+    best = _fit(config, config.vqvae, record, stage, module, data, "val/loss", report)
 
     # The spread of the latent space belongs to the VQ-VAE and its training
     # glyphs, so it is measured here, on the best model, and stored with it.
-    print("Measuring the spread of the latent space ...")
     vqvae = load_vqvae(stage.model).to(hardware.device(config.hardware)).eval()
-    stats = measure_stats(vqvae, (batch["target"] for batch in data.train_dataloader()))
+    loader = data.train_dataloader()
+    batches = track("vqvae", loader, len(loader), "measuring latents")
+    stats = measure_stats(vqvae, (batch["target"] for batch in batches))
     stats.save(stage.latent)
-    print(f"Latent shift {stats.shift:.4f}, scale {stats.scale:.4f}")
-    _finish(record, stage)
+    _finish(record, stage, "vqvae", best)
 
 
 def train_ldm(config: Config) -> None:
@@ -86,7 +89,7 @@ def train_ldm(config: Config) -> None:
         raise FileNotFoundError(
             f"no trained VQ-VAE in {vqvae_stage.model}. Run train-vqvae first."
         )
-    check_reference(config.font.reference)
+    ensure_reference(config.font.reference)
     check_record(
         make_record(config, "vqvae"),
         vqvae_stage.finished,
@@ -98,8 +101,8 @@ def train_ldm(config: Config) -> None:
     record = make_record(config, "ldm", vqvae_sha256=vqvae_fingerprint(vqvae_stage))
     if _already_trained(record, stage, "ldm"):
         return
-    hardware.check_gpus(config.hardware)
-    data = _load_data(config, config.ldm, paths)
+    hardware.check_devices(config.hardware)
+    data = _load_data(config, config.ldm, paths, "ldm")
 
     ldm = config.ldm
     L.seed_everything(ldm.seed, workers=True)
@@ -120,8 +123,9 @@ def train_ldm(config: Config) -> None:
         sample_steps=ldm.sample_steps,
         compile_unet=config.hardware.compile,
     )
-    _fit(config, ldm, record, stage, module, data, "val/lpips")
-    _finish(record, stage)
+    report = EpochReport("ldm", score_every=ldm.score_every)
+    best = _fit(config, ldm, record, stage, module, data, "val/lpips", report)
+    _finish(record, stage, "ldm", best)
 
 
 def _already_trained(record: dict[str, Any], stage: StagePaths, name: str) -> bool:
@@ -139,18 +143,20 @@ def _already_trained(record: dict[str, Any], stage: StagePaths, name: str) -> bo
             f"{stage.work} to train again.",
         )
         if path == stage.finished:
-            print(f"{stage.model} is already trained with these settings.")
+            say(name, f"already trained with these settings -> {stage.model}")
             return True
-        print(f"Continuing the training in {stage.work}")
+        say(name, f"continuing the training in {stage.work}")
     return False
 
 
-def _finish(record: dict[str, Any], stage: StagePaths) -> None:
+def _finish(record: dict[str, Any], stage: StagePaths, step: str, best: str) -> None:
     save_record(record, stage.finished)
-    print(f"Best model saved to {stage.model}")
+    say(step, f"done: {best} -> {stage.model}")
 
 
-def _load_data(config: Config, train: TrainConfig, paths: RunPaths) -> GlyphDataModule:
+def _load_data(
+    config: Config, train: TrainConfig, paths: RunPaths, step: str
+) -> GlyphDataModule:
     data = config.data
     target = FontStack(config.font.target)
     reference = FontStack(config.font.reference)
@@ -158,16 +164,21 @@ def _load_data(config: Config, train: TrainConfig, paths: RunPaths) -> GlyphData
     train_set, val_set = load_or_create_splits(
         paths, codepoints, data.split_ratios, data.split_seed
     )
-    print(f"{len(train_set):,} characters to train on, {len(val_set):,} to validate")
+    say(
+        step,
+        f"{hardware.describe(config.hardware)}: {len(train_set):,} characters to "
+        f"train on, {len(val_set):,} to validate",
+    )
 
     target_renderer = GlyphRenderer(target, data.img_size, data.padding)
     reference_renderer = GlyphRenderer(reference, data.img_size, data.padding)
     clipped, needed = target_renderer.find_clipped(codepoints)
     if clipped:
         examples = "".join(chr(c) for c in clipped[:10])
-        print(
-            f"Warning: {len(clipped)} glyphs do not fit in the image ({examples}). "
-            f"Set data.padding to {needed:.2f} or more."
+        say(
+            step,
+            f"warning: {len(clipped)} glyphs do not fit in the image ({examples}). "
+            f"Set data.padding to {needed:.2f} or more.",
         )
 
     return GlyphDataModule(
@@ -187,10 +198,12 @@ def _fit(
     module: VQVAEModule | LDMModule,
     data: GlyphDataModule,
     metric: str,
-) -> None:
+    report: EpochReport,
+) -> str:
+    """Train, make `model/` from the best epoch, and say which one that was."""
     resume = stage.checkpoint.is_file()
     logger = _start_logging(config.name, record, stage, resume)
-    print(f"Training on {hardware.describe(config.hardware)}")
+    say(report.step, f"previews in {stage.previews}, curves: hanzigen ui")
     trainer = L.Trainer(
         **hardware.trainer_options(config.hardware),
         max_epochs=train.epochs,
@@ -200,9 +213,11 @@ def _fit(
         default_root_dir=stage.work,
         num_sanity_val_steps=0,
         enable_model_summary=False,
+        enable_progress_bar=False,  # `EpochReport` says how it goes
         log_every_n_steps=10,
         callbacks=[
             FastMatmul(),
+            report,
             SeedEachEpoch(train.seed),
             StopOnDivergence(),
             PreviewImages(
@@ -218,21 +233,27 @@ def _fit(
             ),
         ],
     )
-    trainer.fit(
-        module,
-        datamodule=data,
-        ckpt_path=stage.checkpoint if resume else None,
-    )
+    try:
+        trainer.fit(
+            module,
+            datamodule=data,
+            ckpt_path=stage.checkpoint if resume else None,
+        )
+    except SystemExit:
+        # Lightning turns Ctrl+C into an exit, after a message that is not shown.
+        if trainer.state.status is TrainerStatus.INTERRUPTED:
+            raise KeyboardInterrupt from None
+        raise
     # Not `current_epoch`: with several GPUs only the state and the weights come
     # back from the training processes.
     if trainer.state.status is not TrainerStatus.FINISHED:
         raise RuntimeError("training stopped early. Run it again to continue.")
-    _export_best(module, metric, stage, train.epochs)
+    return _export_best(module, metric, stage, train.epochs)
 
 
 def _export_best(
     module: VQVAEModule | LDMModule, metric: str, stage: StagePaths, epochs: int
-) -> None:
+) -> str:
     """Make the model in `model/` from the weights of `best.ckpt`."""
     unusable = (
         f"{metric} never gave a usable value, or {stage.best} was deleted. Delete "
@@ -251,7 +272,8 @@ def _export_best(
     module.load_state_dict(checkpoint["state_dict"])
     module.export(stage.model)
     epoch = checkpoint["epoch"] + 1
-    print(f"Best {metric}: {score:.4f} at epoch {epoch} of {epochs}")
+    name = metric.replace("/", " ")
+    return f"best {name} {score:.4f} at epoch {epoch} of {epochs}"
 
 
 def _start_logging(
@@ -277,5 +299,4 @@ def _start_logging(
     if run_id is None:
         logger.log_hyperparams(record)
     save_record(record | {"mlflow_run_id": logger.run_id}, stage.started)
-    print(f"Curves: mlflow ui --backend-store-uri {MLFLOW_URI}")
     return logger
