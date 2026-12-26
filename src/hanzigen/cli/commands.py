@@ -38,7 +38,7 @@ def init(path: Path) -> None:
         say("init", f"kept {path}, which is already there")
     ensure_jigmo()
     say("jigmo", f"ready in {DEFAULT_DIR}")
-    analyze = f"hanzigen analyze --config {path}"
+    analyze = f"uv run hanzigen analyze --config {path}"
     if written:
         say("init", f"next: set font.target in {path}, then {analyze}")
     else:
@@ -48,18 +48,19 @@ def init(path: Path) -> None:
 def run(config: Config) -> None:
     """Every step from training to the new font. Finished steps are skipped."""
     from hanzigen.fonts.license import check_family_name
-    from hanzigen.fonts.package import packageable_font
-    from hanzigen.fonts.stack import FontStack
+    from hanzigen.fonts.package import packageable_fonts
+    from hanzigen.fonts.stack import open_target
     from hanzigen.paths import RunPaths
 
     # Found out now rather than after hours of training.
-    base = packageable_font(FontStack(config.font.target))
-    check_family_name(base, config.package.family_name)
+    for source in packageable_fonts(open_target(config.font.target)):
+        check_family_name(source, config.package.family_name)
 
     if not _analyze(config, full=False):
         raise ValueError("no Chinese character is in both fonts: nothing to learn from")
     train_vqvae(config)
     train_ldm(config)
+    _evaluate_once(config)
     generate(config)
     if not any(RunPaths(config.name).png_dir.glob("U+*.png")):
         say("package", "the charsets have nothing to add: no new font needed")
@@ -92,6 +93,17 @@ def evaluate(config: Config) -> None:
     inference.evaluate(config)
 
 
+def _evaluate_once(config: Config) -> None:
+    """`evaluate`, unless this model already has its scores."""
+    from hanzigen.inference import evaluate as inference
+    from hanzigen.paths import RunPaths
+
+    if inference.is_current(config):
+        say("evaluate", f"already scored -> {RunPaths(config.name).evaluate_dir}")
+    else:
+        inference.evaluate(config)
+
+
 def vectorize(config: Config) -> None:
     from hanzigen.inference import vectorize as inference
 
@@ -115,12 +127,12 @@ def _analyze(config: Config, full: bool) -> bool:
     from hanzigen.cli.tables import print_coverage
     from hanzigen.fonts.coverage import analyze_coverage
     from hanzigen.fonts.jigmo import ensure_reference
-    from hanzigen.fonts.package import packageable_font
-    from hanzigen.fonts.stack import FontStack
+    from hanzigen.fonts.package import packageable_fonts
+    from hanzigen.fonts.stack import FontStack, open_target
     from hanzigen.paths import RunPaths
 
     ensure_reference(config.font.reference)
-    target = FontStack(config.font.target)
+    target = open_target(config.font.target)
     reference = FontStack(config.font.reference)
     configured = [str(path) for path in config.generate.charsets]
     report = analyze_coverage(target, reference, configured)
@@ -145,7 +157,7 @@ def _analyze(config: Config, full: bool) -> bool:
         return False
     if full:
         try:
-            packageable_font(target)
+            packageable_fonts(target)
         except ValueError as error:
             say("analyze", f"warning: {error}")
         print_coverage(report.target.charsets, report.reference.charsets)

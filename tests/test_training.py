@@ -9,7 +9,7 @@ import pytest
 import torch
 import yaml
 from conftest import TINY_VQVAE, MakeFont
-from fakes import FakeLpips
+from fakes import FakeFid, FakeLpips
 from mlflow import MlflowClient
 from PIL import Image
 
@@ -34,13 +34,20 @@ def config(
     monkeypatch: pytest.MonkeyPatch,
     charsets: None,
     tiny_models: Path,
+    outlines_of_target: str,
+    volumes_of_target: int,
 ) -> Path:
     glyphs = {c: (100 + 20 * i, 0, 900, 800) for i, c in enumerate(CHARACTERS)}
+    first = dict(list(glyphs.items())[: 6 if volumes_of_target == 2 else None])
+    target = make_font(first, name="target", kind=outlines_of_target)
+    if volumes_of_target == 2:
+        rest = {c: box for c, box in glyphs.items() if c not in first}
+        make_font(rest, name="target-2", folder="target")
     stage = {"batch_size": 4, "epochs": 1, "precision": "32-true"}
     settings = {
         "font": {
-            "target": str(make_font(glyphs, name="target")),
-            "reference": str(make_font(glyphs, name="reference")),
+            "target": str(target.parent),
+            "reference": str(make_font(glyphs, name="reference").parent),
         },
         "data": {"img_size": 32},
         "hardware": {"num_workers": 0, "compile": False},  # no compiling in tests
@@ -50,8 +57,9 @@ def config(
     path = tmp_path / "demo.yaml"
     path.write_text(yaml.safe_dump(settings))
     monkeypatch.chdir(tmp_path)
-    # The real metric downloads a pretrained network.
+    # The real metrics download pretrained networks.
     monkeypatch.setattr(metrics, "LearnedPerceptualImagePatchSimilarity", FakeLpips)
+    monkeypatch.setattr(metrics, "FrechetInceptionDistance", FakeFid)
     return path
 
 

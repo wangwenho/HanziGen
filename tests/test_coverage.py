@@ -67,7 +67,9 @@ def test_analyze_command(
     target, reference = fonts
     monkeypatch.chdir(tmp_path)
 
-    code = analyze(f"--font.target={target}", f"--font.reference={reference}")
+    code = analyze(
+        f"--font.target={target.parent}", f"--font.reference={reference.parent}"
+    )
 
     assert code == 0
     output = tmp_path / "outputs" / "demo" / "analyze"
@@ -102,7 +104,7 @@ def test_font_without_chinese_characters(
     reference = make_font({ONE: BOX}, name="reference")
     monkeypatch.chdir(tmp_path)
 
-    analyze(f"--font.target={target}", f"--font.reference={reference}")
+    analyze(f"--font.target={target.parent}", f"--font.reference={reference.parent}")
 
     printed = capsys.readouterr().out
     assert "not usable" in printed
@@ -144,7 +146,7 @@ def test_missing_jigmo_is_downloaded(
 
     monkeypatch.setattr(jigmo, "ensure_jigmo", download)
 
-    assert analyze(f"--font.target={target}") == 0
+    assert analyze(f"--font.target={target.parent}") == 0
     assert (jigmo.DEFAULT_DIR / "Jigmo.ttf").is_file()
 
 
@@ -173,7 +175,7 @@ def test_your_own_list_is_analyzed_too(
     target, reference = fonts
     monkeypatch.chdir(tmp_path)
     Path("mine.txt").write_text("一\n二\n", encoding="utf-8")
-    flags = [f"--font.target={target}", f"--font.reference={reference}"]
+    flags = [f"--font.target={target.parent}", f"--font.reference={reference.parent}"]
 
     assert analyze(*flags, "--generate.charsets", "mine.txt") == 0
 

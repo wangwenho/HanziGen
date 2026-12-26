@@ -4,10 +4,14 @@ import json
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
+from fontTools.cffLib import FDArrayIndex, FDSelect, FontDict
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import TTFont
 
 from hanzigen.cli import app
 from hanzigen.models import architecture
@@ -78,6 +82,17 @@ def no_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def box_glyph(box: Box | None):
     pen = TTGlyphPen(None)
+    draw_box(pen, box)
+    return pen.glyph()
+
+
+def box_charstring(box: Box | None):
+    pen = T2CharStringPen(UNITS_PER_EM, None)
+    draw_box(pen, box)
+    return pen.getCharString()
+
+
+def draw_box(pen, box: Box | None) -> None:
     if box is not None:
         x_min, y_min, x_max, y_max = box
         pen.moveTo((x_min, y_min))
@@ -85,33 +100,95 @@ def box_glyph(box: Box | None):
         pen.lineTo((x_max, y_max))
         pen.lineTo((x_max, y_min))
         pen.closePath()
-    return pen.glyph()
+
+
+def make_cid_keyed(path: Path) -> None:
+    """Turn a CFF font into one like the CJK fonts of Noto: glyphs are numbered,
+    with a font dictionary each."""
+    font = TTFont(path)
+    cff: Any = font["CFF "].cff
+    top = cff[cff.fontNames[0]]
+    order = font.getGlyphOrder()
+    renamed = [".notdef", *(f"cid{n:05d}" for n in range(100, 99 + len(order)))]
+    slots = [top.CharStrings.charStrings[name] for name in order]
+    mapped = font.getBestCmap() or {}
+    cmap = {c: renamed[order.index(n)] for c, n in mapped.items()}
+    metrics = {renamed[i]: font["hmtx"][name] for i, name in enumerate(order)}
+
+    dictionary: Any = FontDict()
+    dictionary.Private = top.Private
+    dictionary.FontName = "test"
+    fonts: Any = FDArrayIndex()
+    fonts.strings, fonts.GlobalSubrs = cff.strings, cff.GlobalSubrs
+    fonts.append(dictionary)
+    select = FDSelect()
+    select.gidArray = [0] * len(order)
+    top.ROS = ("Adobe", "Identity", 0)
+    top.FDArray, top.FDSelect, top.CIDCount = fonts, select, 100 + len(order)
+    # A CID-keyed font has neither of these at the top.
+    for key in ("Private", "Encoding"):
+        top.rawDict.pop(key, None)
+        top.__dict__.pop(key, None)
+    top.charset = renamed
+    top.CharStrings.charStrings = dict(zip(renamed, slots, strict=True))
+    top.CharStrings.fdArray, top.CharStrings.fdSelect = fonts, select
+    font.setGlyphOrder(renamed)
+    font["hmtx"].metrics = metrics
+    for table in font["cmap"].tables:
+        table.cmap = dict(cmap)
+    font.save(path)
+
+
+@pytest.fixture
+def outlines_of_target() -> str:
+    """`ttf`, `otf` or `cid`: override to test the other kinds of target font."""
+    return "ttf"
+
+
+@pytest.fixture
+def volumes_of_target() -> int:
+    """Override with 2 to test a target font in two files."""
+    return 1
 
 
 @pytest.fixture
 def make_font(tmp_path: Path) -> MakeFont:
-    """Build a TTF mapping code points to rectangles (None for an empty glyph)."""
+    """Build a font mapping code points to rectangles (None for an empty glyph):
+    a TTF, an OTF, or a CID-keyed OTF. It is the file returned, in a folder named
+    after it, or in `folder`."""
 
-    def make(glyphs: dict[int, Box | None], name: str = "test") -> Path:
+    def make(
+        glyphs: dict[int, Box | None],
+        name: str = "test",
+        kind: str = "ttf",
+        folder: str | None = None,
+    ) -> Path:
+        ttf = kind == "ttf"
         names = {codepoint: f"uni{codepoint:04X}" for codepoint in glyphs}
         order = [".notdef", *names.values()]
 
-        builder = FontBuilder(UNITS_PER_EM, isTTF=True)
+        builder = FontBuilder(UNITS_PER_EM, isTTF=ttf)
         builder.setupGlyphOrder(order)
         builder.setupCharacterMap(names)
-        outlines = {names[c]: box_glyph(box) for c, box in glyphs.items()}
-        builder.setupGlyf({".notdef": box_glyph(None), **outlines})
-        glyf = builder.font["glyf"]
+        boxes = {".notdef": None} | {names[c]: box for c, box in glyphs.items()}
+        if ttf:
+            builder.setupGlyf({n: box_glyph(box) for n, box in boxes.items()})
+        else:
+            charstrings = {n: box_charstring(box) for n, box in boxes.items()}
+            builder.setupCFF(name, {}, charstrings, {})
         builder.setupHorizontalMetrics(
-            {n: (UNITS_PER_EM, getattr(glyf[n], "xMin", 0)) for n in order}
+            {n: (UNITS_PER_EM, box[0] if box else 0) for n, box in boxes.items()}
         )
         builder.setupHorizontalHeader(ascent=ASCENDER, descent=DESCENDER)
         builder.setupNameTable({"familyName": name, "styleName": "Regular"})
         builder.setupOS2(sTypoAscender=ASCENDER, sTypoDescender=DESCENDER)
         builder.setupPost()
 
-        path = tmp_path / f"{name}.ttf"
+        path = tmp_path / (folder or name) / f"{name}.{'ttf' if ttf else 'otf'}"
+        path.parent.mkdir(exist_ok=True)
         builder.save(path)
+        if kind == "cid":
+            make_cid_keyed(path)
         return path
 
     return make

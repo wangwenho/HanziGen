@@ -30,7 +30,7 @@ def test_template_shows_the_defaults(tmp_path: Path) -> None:
 def test_only_the_font_of_the_template_has_to_be_changed(tmp_path: Path) -> None:
     config = load_config(written_template(tmp_path))
 
-    assert config.font.target == Path("data/fonts/<your-font>")
+    assert config.font.target == Path("data/fonts/<target-font>")
 
 
 def test_the_file_name_names_the_run(tmp_path: Path) -> None:
@@ -67,7 +67,29 @@ def test_the_template_in_configs_is_what_the_code_writes() -> None:
     path = Path(__file__).parent.parent / "configs" / "template.yaml"
 
     assert path.read_text(encoding="utf-8") == render_template(), (
-        "refresh it with: python -m hanzigen.cli.template"
+        "refresh it with: uv run python -m hanzigen.cli.template"
+    )
+
+
+def test_the_readme_lists_every_setting() -> None:
+    """A row of a table for each, with its default."""
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    missing = []
+    for section, values in yaml.safe_load(render_template()).items():
+        for key, value in values.items():
+            row = f"| `{section}.{key}` | `{yaml_value(value)}` |"
+            if row not in readme:
+                missing.append(row)
+
+    assert missing == []
+
+
+def yaml_value(value: object) -> str:
+    """A default as the config file writes it."""
+    if isinstance(value, list) and isinstance(value[0], str):
+        return f"[{', '.join(value)}]"
+    return (
+        yaml.safe_dump(value, default_flow_style=True).removesuffix("\n...\n").strip()
     )
 
 
@@ -112,6 +134,15 @@ def test_minimal_yaml_uses_defaults(tmp_path: Path) -> None:
     assert config.hardware.num_workers == 4
     assert config.hardware.compile is True  # the U-Net is compiled
     assert config.hardware.save_memory is False  # and stage 1 keeps its activations
+
+
+@pytest.mark.parametrize("setting", ["target", "reference"])
+def test_a_font_is_named_by_its_folder(tmp_path: Path, setting: str) -> None:
+    font = tmp_path / "a.ttf"
+    font.touch()
+
+    with pytest.raises(ValidationError, match="name the folder that holds the font"):
+        load_config(write(tmp_path, f"font:\n  {setting}: {font}\n"))
 
 
 def test_partial_section_keeps_its_own_defaults(tmp_path: Path) -> None:

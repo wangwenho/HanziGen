@@ -1,5 +1,5 @@
 font:
-  target: data/fonts/<your-font>
+  target: data/fonts/<target-font>
   reference: data/fonts/jigmo
 
 data:

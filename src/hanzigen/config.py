@@ -30,7 +30,7 @@ from hanzigen.models.architecture import size_step
 from hanzigen.seeds import SCORE_SEED
 
 # Stands for the font of your own: the one setting that has to be changed.
-TARGET_PLACEHOLDER = Path("data/fonts/<your-font>")
+TARGET_PLACEHOLDER = Path("data/fonts/<target-font>")
 
 
 def file_name(value: str) -> str:
@@ -56,9 +56,19 @@ class FontConfig(Section):
     """The fonts."""
 
     target: Path = TARGET_PLACEHOLDER
-    """The font to complete: a font file, or a folder that holds it."""
+    """The folder of the font to complete: a .ttf or .otf, or all its volumes."""
     reference: Path = Path("data/fonts/jigmo")
-    """The font that gives each character its structure."""
+    """The folder of the font that gives each character its structure."""
+
+    @field_validator("target", "reference")
+    @classmethod
+    def _a_folder(cls, value: Path) -> Path:
+        if value.is_file():
+            raise ValueError(
+                f"name the folder that holds the font, such as {value.parent}, "
+                "not the file"
+            )
+        return value
 
 
 class DataConfig(Section):
@@ -183,7 +193,7 @@ class LDMConfig(TrainConfig):
 
 
 class EvaluateConfig(Section):
-    """Scoring the model on the validation glyphs; not part of `run`."""
+    """Scoring the model on the validation glyphs."""
 
     batch_size: PositiveInt = 16
     """Glyphs drawn at once."""
@@ -234,7 +244,7 @@ class PackageConfig(Section):
     family_name: FileName = "my-font"
     """Family name and file name of the new font."""
     curve_error_units: PositiveFloat = 1.0
-    """Largest error of the TrueType curves, in font units."""
+    """Largest error of the curves of a .ttf, in font units; .otf needs none."""
 
 
 class Config(Section):

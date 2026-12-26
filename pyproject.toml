@@ -40,14 +40,12 @@ dev = [
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]
-# PyTorch builds: pick one when you install. cu130 is the default.
-#   RTX, GTX 16:    uv sync
-#   macOS:          uv sync   (whichever group, it is the build of PyPI)
-#   GTX 900 / 10:   uv sync --no-group cu130 --group cu126
-#   no NVIDIA GPU:  uv sync --no-group cu130 --group cpu
-# Then, whichever the build, activate the environment and run `hanzigen`:
-#   source .venv/bin/activate        (Windows: .venv\Scripts\activate)
-# Not `uv run`: with cu126 or cpu it would switch PyTorch back to cu130.
+# PyTorch builds, one group each. cu130 is installed by default; on macOS every
+# group is the build of PyPI. For other hardware, replace "cu130" in
+# `default-groups` below with:
+#   cu126   GTX 900 / 10 series and V100
+#   cpu     no NVIDIA GPU
+# `uv run hanzigen` then works the same everywhere, and updates uv.lock by itself.
 # https://docs.astral.sh/uv/guides/integration/pytorch/
 cpu = ["torch~=2.14.1", "torchvision~=0.29.1"]
 cu126 = ["torch~=2.14.1", "torchvision~=0.29.1"]

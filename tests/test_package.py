@@ -2,13 +2,14 @@
 
 import os
 import shutil
+from collections import Counter
 from pathlib import Path
 
 import pytest
 from fontTools.fontBuilder import FontBuilder
 from fontTools.ttLib import TTFont
 from test_generate import drawn, trained  # noqa: F401  (fixture)
-from test_training import config, run  # noqa: F401  (fixture)
+from test_training import CHARACTERS, config, run  # noqa: F401  (fixture)
 
 from hanzigen.fonts import package
 from hanzigen.fonts.license import declared_names
@@ -67,6 +68,70 @@ def test_the_missing_glyph_lands_where_it_was_drawn(outlines: Path) -> None:
     original, packaged = TTFont(target), TTFont(FONT)
     assert packaged["maxp"].numGlyphs == original["maxp"].numGlyphs + 1
     assert packaged["name"].getDebugName(1) == "my-font"
+
+
+@pytest.mark.parametrize("outlines_of_target", ["otf", "cid"])
+def test_an_otf_stays_an_otf(outlines: Path, outlines_of_target: str) -> None:
+    target = next(Path().rglob("target*.otf"))
+
+    assert run("package", outlines) == 0
+
+    packaged = TTFont(FONT.with_suffix(".otf"))
+    assert "CFF " in packaged and "glyf" not in packaged
+    assert packaged["maxp"].numGlyphs == TTFont(target)["maxp"].numGlyphs + 1
+    top = packaged["CFF "].cff.topDictIndex[0]
+    assert top.FullName == "my-font"
+    assert hasattr(top, "ROS") == (outlines_of_target == "cid")
+    renderer = GlyphRenderer(FontStack(FONT.with_suffix(".otf")), 32, 0.10)
+    image = renderer.render(ord("百"))
+    assert image is not None
+    assert image[10, 10] > 0.9  # ink
+    assert image[16, 16] < 0.1  # the hole
+    assert image[4, 4] < 0.1  # outside
+
+
+@pytest.mark.parametrize("outlines_of_target", ["otf", "cid"])
+def test_more_fonts_of_an_otf(outlines: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    svg = Path("outputs/demo/glyphs/svg")
+    shutil.copy(svg / "U+767E.svg", svg / "U+20000.svg")
+    glyphs = TTFont(next(Path().rglob("target*.otf")))["maxp"].numGlyphs
+    monkeypatch.setattr(package, "MAX_GLYPHS", glyphs + 1)
+
+    assert run("package", outlines) == 0
+
+    later = TTFont(FONT.with_name("my-font-2.otf"))
+    assert sorted(later.getBestCmap() or {}) == [0x20000]
+    assert FontStack(FONT.with_name("my-font-2.otf")).glyph(0x20000) is not None
+
+
+def test_a_folder_of_weights_is_refused(
+    config: Path,  # noqa: F811
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = next(Path().rglob("target*.ttf"))
+    Path("family").mkdir()
+    for weight in ("Black", "Regular"):
+        shutil.copy(target, Path("family") / f"a-{weight}.ttf")
+
+    assert run("train-vqvae", config, "--font.target", "family") == 1
+    error = capsys.readouterr().err
+    assert "variants of one font" in error
+    assert "a-Black.ttf and a-Regular.ttf" in error
+
+
+@pytest.mark.parametrize("volumes_of_target", [2])
+def test_a_font_of_two_volumes_stays_two(outlines: Path) -> None:
+    before = {path: path.read_bytes() for path in Path("target").iterdir()}
+
+    assert run("package", outlines) == 0
+
+    first = TTFont(FONT)
+    second = TTFont(FONT.with_name("my-font-2.ttf"))
+    mapped = [set(font.getBestCmap() or {}) for font in (first, second)]
+    assert mapped[0] | mapped[1] == {*CHARACTERS, ord("百")}
+    assert ord("百") in mapped[0]  # the volume with the most of its plane
+    assert second["name"].getDebugName(1) == "my-font 2"
+    assert {path: path.read_bytes() for path in Path("target").iterdir()} == before
 
 
 def test_characters_that_do_not_fit_go_into_more_fonts(
@@ -218,16 +283,36 @@ def test_glyphs_of_another_model_are_not_packaged(
     assert not FONT.exists()
 
 
+def volume(room: int, plane: int = 0, mapped: tuple[int, ...] = ()):
+    han = Counter({plane: 100})
+    return package._Volume(Path("a.ttf"), room, han, frozenset(mapped))
+
+
+def added(codepoints: list[int], *volumes) -> list[list[int]]:
+    filled = package._distribute(codepoints, list(volumes), later_room=10)
+    return [font.added for font in filled]
+
+
 def test_one_font_when_everything_fits() -> None:
-    assert package._split([1, 2, 0x20000], room=10, later_room=10) == [[1, 2, 0x20000]]
+    assert added([1, 2, 0x20000], volume(10)) == [[1, 2, 0x20000]]
 
 
 def test_planes_are_kept_apart_when_they_do_not_fit() -> None:
     codepoints = [1, 2, 3, 0x20000, 0x20001, 0x30000]
 
-    volumes = package._split(codepoints, room=2, later_room=10)
+    assert added(codepoints, volume(2)) == [[1, 2], [3], [0x20000, 0x20001], [0x30000]]
 
-    assert volumes == [[1, 2], [3], [0x20000, 0x20001], [0x30000]]
+
+def test_a_character_joins_the_volume_of_its_plane() -> None:
+    volumes = volume(10), volume(10, plane=2)
+
+    assert added([1, 0x20000, 0x30000], *volumes) == [[1, 0x30000], [0x20000]]
+
+
+def test_a_character_mapped_without_ink_stays_in_its_file() -> None:
+    volumes = volume(10), volume(10, plane=2, mapped=(1,))
+
+    assert added([1, 2], *volumes) == [[2], [1]]
 
 
 def test_the_family_name_can_be_chosen(outlines: Path) -> None:
@@ -246,10 +331,12 @@ def test_run_goes_from_nothing_to_a_font(
 
     assert run("run", trained) == 0
     assert FONT.is_file()
+    assert Path("outputs/demo/evaluate/metrics.json").is_file()
 
     assert run("run", trained) == 0  # again: everything is skipped or rebuilt
     output = capsys.readouterr().out
     assert "already trained" in output
+    assert "already scored" in output
     assert "0 to draw" in output
 
 
@@ -264,7 +351,7 @@ def test_run_refuses_a_font_it_could_not_package_before_training(
     shutil.copy(target, two / "b.ttf")
 
     assert run("run", config, "--font.target", "two") == 1
-    assert "one font file" in capsys.readouterr().err
+    assert "variants of one font" in capsys.readouterr().err
     assert not Path("outputs").exists()
 
 

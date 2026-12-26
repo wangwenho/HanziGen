@@ -21,7 +21,7 @@ from hanzigen.files import read_json
 from hanzigen.fonts.coverage import drawable_han, training_codepoints
 from hanzigen.fonts.jigmo import ensure_reference
 from hanzigen.fonts.render import GlyphRenderer
-from hanzigen.fonts.stack import FontStack
+from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.models.factory import (
     build_scheduler,
     build_unet,
@@ -158,7 +158,7 @@ def _load_data(
     config: Config, train: TrainConfig, paths: RunPaths, step: str
 ) -> GlyphDataModule:
     data = config.data
-    target = FontStack(config.font.target)
+    target = open_target(config.font.target)
     reference = FontStack(config.font.reference)
     codepoints = training_codepoints(drawable_han(target), reference)
     train_set, val_set = load_or_create_splits(
@@ -203,7 +203,7 @@ def _fit(
     """Train, make `model/` from the best epoch, and say which one that was."""
     resume = stage.checkpoint.is_file()
     logger = _start_logging(config.name, record, stage, resume)
-    say(report.step, f"previews in {stage.previews}, curves: hanzigen ui")
+    say(report.step, f"previews in {stage.previews}, curves: uv run hanzigen ui")
     trainer = L.Trainer(
         **hardware.trainer_options(config.hardware),
         max_epochs=train.epochs,

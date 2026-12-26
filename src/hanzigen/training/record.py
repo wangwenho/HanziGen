@@ -10,7 +10,7 @@ from typing import Any
 from hanzigen.config import Config
 from hanzigen.files import read_json, write_json
 from hanzigen.fonts.jigmo import ensure_reference
-from hanzigen.fonts.stack import FontStack
+from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.models.architecture import read_architecture
 from hanzigen.paths import RunPaths, StagePaths
 
@@ -52,11 +52,8 @@ def make_record(config: Config, stage: str, **extra: Any) -> dict[str, Any]:
 def font_files(config: Config) -> dict[str, str]:
     """Fingerprints, so a font replaced under the same path is noticed."""
     return {
-        role: fingerprint(*FontStack(path).paths)
-        for role, path in (
-            ("target", config.font.target),
-            ("reference", config.font.reference),
-        )
+        "target": fingerprint(*open_target(config.font.target).paths),
+        "reference": fingerprint(*FontStack(config.font.reference).paths),
     }
 
 

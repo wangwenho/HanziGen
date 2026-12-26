@@ -2,7 +2,7 @@
 comments; `hanzigen <command> --help` explains them.
 
 `configs/template.yaml` is a copy for reading, and a test fails when it falls
-behind. Refresh it with `python -m hanzigen.cli.template`.
+behind. Refresh it with `uv run python -m hanzigen.cli.template`.
 """
 
 from pathlib import Path

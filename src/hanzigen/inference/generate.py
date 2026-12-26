@@ -15,7 +15,7 @@ from hanzigen.dataset.pairs import render_tensor
 from hanzigen.files import remove_unfinished, written_whole
 from hanzigen.fonts.coverage import reference_codepoint
 from hanzigen.fonts.render import GlyphRenderer
-from hanzigen.fonts.stack import FontStack
+from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.inference.drawer import load_drawer
 from hanzigen.paths import RunPaths
 from hanzigen.terminal import Bar, say
@@ -32,7 +32,7 @@ def generate(config: Config) -> None:
     check_model(config)
     paths = RunPaths(config.name)
 
-    target = FontStack(config.font.target)
+    target = open_target(config.font.target)
     reference = FontStack(config.font.reference)
     codepoints, sources = _glyphs_to_draw(config, target, reference)
 

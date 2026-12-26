@@ -3,7 +3,7 @@
 The drawn glyphs go to `outputs/<name>/evaluate/gen/` and the real ones to
 `gt/`. The scores are in `evaluate/metrics.json`: LPIPS, PSNR and SSIM of each
 glyph and their mean, and the FID of the drawn glyphs against the real ones.
-Running it again redraws them.
+Running it again redraws them; `run` skips a model that has its scores.
 
 These glyphs also chose the best U-Net during training, so the scores are
 slightly optimistic.
@@ -29,15 +29,31 @@ from hanzigen import hardware, metrics
 from hanzigen.charsets import read_charset
 from hanzigen.config import Config
 from hanzigen.dataset.pairs import GlyphPairDataset
-from hanzigen.files import write_json, written_whole
+from hanzigen.files import read_json, write_json, written_whole
 from hanzigen.fonts.render import GlyphRenderer
-from hanzigen.fonts.stack import FontStack
+from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.inference.drawer import load_drawer
 from hanzigen.paths import RunPaths
 from hanzigen.terminal import Bar, say
-from hanzigen.training.record import check_model
+from hanzigen.training.record import check_model, model_fingerprints
 
 METRICS = ("lpips", "psnr", "ssim")
+
+
+def is_current(config: Config) -> bool:
+    """Whether the scores are those of this model with these settings."""
+    paths = RunPaths(config.name)
+    if not paths.metrics_file.is_file():
+        return False
+    report = read_json(paths.metrics_file)
+    wanted = _asked(config, paths)
+    return {key: report.get(key) for key in wanted} == wanted
+
+
+def _asked(config: Config, paths: RunPaths) -> dict[str, object]:
+    """What was scored, and how: kept with the scores."""
+    settings = config.evaluate.model_dump(mode="json")
+    return settings | {"model": model_fingerprints(paths)}
 
 
 def evaluate(config: Config) -> None:
@@ -45,7 +61,7 @@ def evaluate(config: Config) -> None:
     paths = RunPaths(config.name)
     data = config.data
     options = config.evaluate
-    target = GlyphRenderer(FontStack(config.font.target), data.img_size, data.padding)
+    target = GlyphRenderer(open_target(config.font.target), data.img_size, data.padding)
     reference = GlyphRenderer(
         FontStack(config.font.reference), data.img_size, data.padding
     )
@@ -63,7 +79,7 @@ def evaluate(config: Config) -> None:
     means = {
         metric: fmean(score[metric] for score in scores.values()) for metric in METRICS
     }
-    report = options.model_dump(mode="json") | {
+    report = _asked(config, paths) | {
         "glyphs": len(scores),
         "scores": {**means, "fid": fid_score},
         "per_glyph": {f"U+{c:04X}": s for c, s in scores.items()},

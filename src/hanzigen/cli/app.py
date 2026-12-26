@@ -73,9 +73,7 @@ COMMANDS = {
         commands.package,
         reads="font, data, package",
     ),
-    "run": Command(
-        "Run every step in order", commands.run, reads="everything but evaluate"
-    ),
+    "run": Command("Run every step in order", commands.run, reads="everything"),
     "ui": Command("Open the training curves in a browser", commands.ui),
 }
 
@@ -122,7 +120,7 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[str, Config | Path | 
     if args.config is None and not asks_help:
         parser.error(
             "--config is required. To write one:\n"
-            "  hanzigen init --config configs/my-project.yaml"
+            "  uv run hanzigen init --config configs/my-project.yaml"
         )
     try:
         base = load_config(args.config) if args.config else Config()
