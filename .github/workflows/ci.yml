@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -29,4 +29,20 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run ruff check --output-format=github
       - run: uv run ty check
+
+  test:
+    strategy:
+      fail-fast: false # a failure on one system says nothing about the others
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      UV_NO_SYNC: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --no-group cu130 --group cpu
       - run: uv run pytest

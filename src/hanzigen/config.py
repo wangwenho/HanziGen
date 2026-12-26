@@ -19,6 +19,7 @@ from pydantic import (
     Field,
     NonNegativeFloat,
     NonNegativeInt,
+    PlainSerializer,
     PositiveFloat,
     PositiveInt,
     field_validator,
@@ -44,6 +45,8 @@ def file_name(value: str) -> str:
 
 
 FileName = Annotated[str, AfterValidator(file_name)]
+# Written with forward slashes, so that a file is the same on every system.
+ConfigPath = Annotated[Path, PlainSerializer(Path.as_posix, when_used="json")]
 
 
 class Section(BaseModel):
@@ -55,9 +58,9 @@ class Section(BaseModel):
 class FontConfig(Section):
     """The fonts."""
 
-    target: Path = TARGET_PLACEHOLDER
+    target: ConfigPath = TARGET_PLACEHOLDER
     """The folder of the font to complete: a .ttf or .otf, or all its volumes."""
-    reference: Path = Path("data/fonts/jigmo")
+    reference: ConfigPath = Path("data/fonts/jigmo")
     """The folder of the font that gives each character its structure."""
 
     @field_validator("target", "reference")
@@ -111,8 +114,8 @@ class HardwareConfig(Section):
     """NVIDIA GPUs to use, from 0: training uses all, other steps the first."""
     save_memory: bool = False
     """Use less GPU memory in stage 1, at the cost of speed."""
-    compile: bool = True
-    """Compile the U-Net of stage 2 with torch.compile to train faster."""
+    compile: bool = False
+    """Compile the U-Net of stage 2 to train faster; needs a C compiler."""
     num_workers: NonNegativeInt = 4
     """Worker processes that render glyphs and trace outlines."""
 
@@ -208,7 +211,7 @@ class EvaluateConfig(Section):
 class GenerateConfig(Section):
     """Drawing the missing glyphs."""
 
-    charsets: Annotated[list[Path], Field(min_length=1)] = [
+    charsets: Annotated[list[ConfigPath], Field(min_length=1)] = [
         CHARSETS_DIR / "unicode" / "core2020" / "all.txt"
     ]
     """Characters wanted: .txt lists, one character per line, as in data/charsets/."""

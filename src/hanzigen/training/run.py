@@ -30,6 +30,14 @@ from hanzigen.models.factory import (
 )
 from hanzigen.models.latent import LatentStats, measure_stats
 from hanzigen.paths import MLFLOW_ARTIFACTS, MLFLOW_URI, RunPaths, StagePaths
+from hanzigen.records import (
+    SHARED,
+    check_record,
+    make_record,
+    save_record,
+    stage_fields,
+    vqvae_fingerprint,
+)
 from hanzigen.terminal import say, track
 from hanzigen.training.callbacks import (
     BestCheckpoint,
@@ -40,14 +48,6 @@ from hanzigen.training.callbacks import (
     StopOnDivergence,
 )
 from hanzigen.training.ldm import LDMModule
-from hanzigen.training.record import (
-    SHARED,
-    check_record,
-    make_record,
-    save_record,
-    stage_fields,
-    vqvae_fingerprint,
-)
 from hanzigen.training.vqvae import VQVAEModule
 
 

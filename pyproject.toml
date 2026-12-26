@@ -7,17 +7,15 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 keywords = ["chinese-fonts", "font-generation", "latent-diffusion", "vq-vae"]
 requires-python = ">=3.14"
-# Which build of torch and torchvision is installed is chosen by the dependency
-# groups below.
 dependencies = [
     "torch>=2.14.1",
     "torchvision>=0.29.1",
     "diffusers>=0.43.0",
     "lightning>=2.6.6",
-    "torchmetrics[image]>=1.9.0",  # the image extra brings torch-fidelity, which FID needs
+    "torchmetrics[image]>=1.9.0",
     "mlflow>=3.18.1",
     "fonttools>=4.69.1",
-    "freetype-py>=2.5.1",  # for fontTools.pens.freetypePen, which renders glyphs
+    "freetype-py>=2.5.1",
     "pyyaml>=6.0.4",
     "tyro>=1.0.17",
     "pydantic>=2.14.4",
@@ -34,19 +32,13 @@ Paper = "https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402"
 [project.scripts]
 hanzigen = "hanzigen.cli:main"
 
+# PyTorch builds: choose one in tool.uv.default-groups.
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]
-# PyTorch builds, one group each. cu130 is installed by default; on macOS every
-# group is the build of PyPI. For other hardware, replace "cu130" in
-# `default-groups` below with:
-#   cu126   GTX 900 / 10 series and V100
-#   cpu     no NVIDIA GPU
-# `uv run hanzigen` then works the same everywhere, and updates uv.lock by itself.
-# https://docs.astral.sh/uv/guides/integration/pytorch/
 cpu = ["torch~=2.14.1", "torchvision~=0.29.1"]
 cu126 = ["torch~=2.14.1", "torchvision~=0.29.1"]
 cu130 = ["torch~=2.14.1", "torchvision~=0.29.1"]
@@ -86,9 +78,17 @@ name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
-# Only src/ is first party: the mlflow/ folder of a training is not the package.
 [tool.ruff]
 src = ["src"]
 
-[tool.pytest.ini_options]
+[tool.pytest]
 testpaths = ["tests"]
+strict = true
+# Lightning's remarks on the tiny models and data of the tests.
+filterwarnings = [
+    'ignore:Checkpoint directory .* exists and is not empty',
+    'ignore:Found \d+ module\(s\) in eval mode',
+    'ignore:.*LeafSpec.* is deprecated',
+    'ignore:.*does not have many workers',
+    'ignore:The number of training batches',
+]

@@ -41,8 +41,8 @@ from hanzigen.fonts.license import check_family_name, license_files
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.paths import RunPaths
+from hanzigen.records import check_glyphs, check_model
 from hanzigen.terminal import say
-from hanzigen.training.record import check_glyphs, check_model
 
 MAX_GLYPHS = 65535  # the most glyphs a font can hold
 # Tables with one entry per glyph that are only speed hints, and the signature.
@@ -126,21 +126,7 @@ def package(config: Config) -> None:
         if volume.emptied:
             _keep_only_notdef(font)
         if volume.added:
-            # A file without Chinese characters has no size of its own for them.
-            shape = volume.source if volume.han or volume.emptied else primary
-            with TTFont(shape) as measured:
-                metrics = _read_metrics(measured)
-            assert metrics
-            stack = FontStack(shape)
-            renderer = GlyphRenderer(stack, config.data.img_size, config.data.padding)
-            empty += _add_glyphs(
-                font,
-                volume.added,
-                outlines,
-                _pixels_to_font(renderer, stack, metrics.advance),
-                metrics,
-                config.package.curve_error_units,
-            )
+            empty += _fill(font, volume, primary, outlines, config)
         _rename(font, family, index)
         number = "" if index == 1 else f"-{index}"
         path = output / f"{family}{number}{suffix}"
@@ -158,6 +144,37 @@ def package(config: Config) -> None:
     if empty:
         examples = "".join(chr(c) for c in empty[:10])
         say("package", f"warning: {len(empty):,} glyphs have no outline ({examples})")
+    _warn_of_stale(output, written, family)
+    say("package", "check the license of the original font before sharing the new one")
+
+
+def _fill(
+    font: TTFont,
+    volume: _Volume,
+    primary: Path,
+    outlines: dict[int, Path],
+    config: Config,
+) -> list[int]:
+    """Add the glyphs of `volume` to its copy. Returns those with no outline."""
+    # A file without Chinese characters has no size of its own for them.
+    shape = volume.source if volume.han or volume.emptied else primary
+    with TTFont(shape) as measured:
+        metrics = _read_metrics(measured)
+    assert metrics
+    stack = FontStack(shape)
+    renderer = GlyphRenderer(stack, config.data.img_size, config.data.padding)
+    return _add_glyphs(
+        font,
+        volume.added,
+        outlines,
+        _pixels_to_font(renderer, stack, metrics.advance),
+        metrics,
+        config.package.curve_error_units,
+    )
+
+
+def _warn_of_stale(output: Path, written: list[Path], family: str) -> None:
+    """Say which volumes an earlier run left that this one did not write."""
     volume_name = re.compile(rf"{re.escape(family)}(-\d+)?\.(ttf|otf)")
     stale = sorted(
         p for p in set(output.iterdir()) - set(written) if volume_name.fullmatch(p.name)
@@ -165,7 +182,6 @@ def package(config: Config) -> None:
     if stale:
         names = ", ".join(path.name for path in stale)
         say("package", f"warning: from an earlier run, not updated: {names}")
-    say("package", "check the license of the original font before sharing the new one")
 
 
 def _current_outlines(paths: RunPaths) -> dict[int, Path]:

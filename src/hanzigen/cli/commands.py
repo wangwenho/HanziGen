@@ -134,7 +134,7 @@ def _analyze(config: Config, full: bool) -> bool:
     ensure_reference(config.font.reference)
     target = open_target(config.font.target)
     reference = FontStack(config.font.reference)
-    configured = [str(path) for path in config.generate.charsets]
+    configured = [path.as_posix() for path in config.generate.charsets]
     report = analyze_coverage(target, reference, configured)
     output_dir = RunPaths(config.name).analyze_dir
     report.save(output_dir)

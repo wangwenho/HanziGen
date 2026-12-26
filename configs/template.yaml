@@ -12,7 +12,7 @@ hardware:
   accelerator: auto
   devices: [0]
   save_memory: false
-  compile: true
+  compile: false
   num_workers: 4
 
 vqvae:

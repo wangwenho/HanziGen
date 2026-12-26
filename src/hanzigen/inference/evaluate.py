@@ -34,8 +34,8 @@ from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.inference.drawer import load_drawer
 from hanzigen.paths import RunPaths
+from hanzigen.records import check_model, model_fingerprints
 from hanzigen.terminal import Bar, say
-from hanzigen.training.record import check_model, model_fingerprints
 
 METRICS = ("lpips", "psnr", "ssim")
 

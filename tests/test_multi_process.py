@@ -35,6 +35,10 @@ def trained_on_two_processes(config: Path) -> list[dict[str, int]]:  # noqa: F81
     ]
 
 
+fork_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot fork")
+
+
+@fork_only
 def test_both_stages_train_on_two_processes(
     trained_on_two_processes: list[dict[str, int]],
 ) -> None:
@@ -55,6 +59,7 @@ def test_both_stages_train_on_two_processes(
     assert load_vqvae(output / "model" / "vqvae") is not None
 
 
+@fork_only
 def test_a_batch_is_shared_between_the_processes(
     trained_on_two_processes: list[dict[str, int]],
 ) -> None:

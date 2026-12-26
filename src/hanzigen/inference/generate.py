@@ -18,13 +18,13 @@ from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.inference.drawer import load_drawer
 from hanzigen.paths import RunPaths
-from hanzigen.terminal import Bar, say
-from hanzigen.training.record import (
+from hanzigen.records import (
     check_glyphs,
     check_model,
     model_fingerprints,
     save_record,
 )
+from hanzigen.terminal import Bar, say
 
 
 def generate(config: Config) -> None:
