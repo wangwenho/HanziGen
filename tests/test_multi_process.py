@@ -35,7 +35,9 @@ def trained_on_two_processes(config: Path) -> list[dict[str, int]]:  # noqa: F81
     ]
 
 
-fork_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot fork")
+# Windows cannot fork, and on macOS a forked process can crash once Apple's
+# frameworks, such as Metal, are loaded. The spawned one below runs everywhere.
+fork_only = pytest.mark.skipif(sys.platform != "linux", reason="needs a safe fork")
 
 
 @fork_only
