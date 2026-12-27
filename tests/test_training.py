@@ -112,7 +112,8 @@ def test_each_epoch_and_the_best_one_are_said(
     assert run("train-vqvae", config) == 0
     output = capsys.readouterr().out
     assert "vqvae      1/1  loss" in output
-    assert "done -> outputs/demo/vqvae/model  (best val loss" in output
+    model = Path("outputs/demo/vqvae/model")  # printed as the system writes it
+    assert f"done -> {model}  (best val loss" in output
     assert run("train-ldm", config) == 0
     output = capsys.readouterr().out
     assert "lpips" in output
