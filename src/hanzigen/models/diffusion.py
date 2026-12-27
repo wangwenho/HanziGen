@@ -24,14 +24,15 @@ def sample(
     reference: torch.Tensor,
     codepoints: list[int],
     steps: int,
-    seed: int = 0,
+    seed: int,
 ) -> torch.Tensor:
+    """The latents of the glyphs of `codepoints`: noise made into a glyph in
+    `steps` DDIM steps, guided by the latents of the `reference` glyphs."""
     latents = initial_noise(codepoints, reference.shape[1:], seed).to(reference)
     scheduler.set_timesteps(steps)
     for timestep in scheduler.timesteps:
         model_input = torch.cat([latents, reference], dim=1)
-        predicted = unet(model_input, timestep.to(reference.device)).sample
-        latents = scheduler.step(predicted, int(timestep), latents, return_dict=False)[
-            0
-        ]
+        noise = unet(model_input, timestep.to(reference.device)).sample
+        step = scheduler.step(noise, int(timestep), latents, return_dict=False)
+        latents = step[0]
     return latents

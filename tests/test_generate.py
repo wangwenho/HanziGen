@@ -2,12 +2,21 @@
 
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
+import torch
 import yaml
 from conftest import MakeFont
+from fakes import FakeFid, FakeLpips
 from test_training import CHARACTERS, config, run  # noqa: F401  (fixture)
+from torchmetrics.functional.image import (
+    peak_signal_noise_ratio,
+    structural_similarity_index_measure,
+)
+from torchmetrics.image import LearnedPerceptualImagePatchSimilarity
 
+from hanzigen import metrics
 from hanzigen.inference import evaluate
 
 MISSING = "百千"  # the reference font below has the first one only
@@ -19,15 +28,15 @@ def trained(
     make_font: MakeFont,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Path:
-    glyphs = {
-        c: (100, 0, 900, 800) for c in [*CHARACTERS, ord(MISSING[0])]
-    }  # before training: a font replaced afterwards is refused
+    glyphs = dict.fromkeys(
+        [*CHARACTERS, ord(MISSING[0])], (100, 0, 900, 800)
+    )  # before training: a font replaced afterwards is refused
     make_font(glyphs, name="reference")
     Path("chars.txt").write_text(
         "".join(f"{chr(c)}\n" for c in CHARACTERS) + "百\n千\n", encoding="utf-8"
     )
     settings = yaml.safe_load(config.read_text())
-    settings["inference"] = {"charset": "chars.txt", "sample_steps": 2}
+    settings["generate"] = {"charsets": ["chars.txt"], "sample_steps": 2}
     config.write_text(yaml.safe_dump(settings))
     assert run("train-vqvae", config) == 0
     assert run("train-ldm", config) == 0
@@ -35,7 +44,7 @@ def trained(
 
 
 def drawn() -> list[str]:
-    return sorted(p.name for p in Path("outputs/demo/glyphs/png").iterdir())
+    return sorted(p.name for p in Path("outputs/demo/generate").glob("*.png"))
 
 
 def test_the_missing_glyphs_are_drawn_once(
@@ -44,21 +53,28 @@ def test_the_missing_glyphs_are_drawn_once(
     assert run("generate", trained) == 0
     assert drawn() == ["U+767E.png"]
     assert "cannot draw (千)" in capsys.readouterr().out
-    before = Path("outputs/demo/glyphs/png/U+767E.png").stat().st_mtime_ns
+    before = Path("outputs/demo/generate/U+767E.png").stat().st_mtime_ns
 
     assert run("generate", trained) == 0
-    assert "0 glyphs to draw" in capsys.readouterr().out
-    assert Path("outputs/demo/glyphs/png/U+767E.png").stat().st_mtime_ns == before
+    output = capsys.readouterr().out
+    assert "0 to draw, 1 already there" in output
+    assert "change generate.seed and delete its PNG" in output
+    assert Path("outputs/demo/generate/U+767E.png").stat().st_mtime_ns == before
 
 
-def test_chosen_characters_are_drawn_even_if_the_font_has_them(trained: Path) -> None:
-    assert run("generate", trained, "--inference.chars", "一二") == 0
+def test_a_charset_given_as_a_flag_replaces_the_one_in_the_file(
+    trained: Path,
+) -> None:
+    Path("other.txt").write_text("一\n百\n", encoding="utf-8")  # 一 is in the font
 
-    assert drawn() == ["U+4E00.png", "U+4E8C.png"]
+    assert run("generate", trained, "--generate.charsets", "other.txt") == 0
+
+    assert drawn() == ["U+767E.png"]
 
 
 def test_only_the_model_folder_is_needed(trained: Path) -> None:
-    Path("outputs/demo/train").rename("moved-away")
+    for stage in ("vqvae", "ldm"):
+        Path(f"outputs/demo/{stage}/checkpoints").rename(f"moved-{stage}")
 
     assert run("generate", trained) == 0
 
@@ -66,7 +82,6 @@ def test_only_the_model_folder_is_needed(trained: Path) -> None:
 @pytest.mark.parametrize(
     ("flags", "message"),
     [
-        (("--inference.sample-steps", "3"), "sample_steps is 3"),
         (("--data.padding", "0.2"), "data.padding is 0.2"),
     ],
 )
@@ -82,10 +97,23 @@ def test_changed_settings_are_refused(
     assert message in capsys.readouterr().err
 
 
+def test_drawn_glyphs_are_kept_until_deleted(trained: Path) -> None:
+    assert run("generate", trained) == 0
+    png = Path("outputs/demo/generate/U+767E.png")
+    before = png.read_bytes()
+
+    assert run("generate", trained, "--generate.seed", "1") == 0
+    assert png.read_bytes() == before
+
+    png.unlink()
+    assert run("generate", trained, "--generate.seed", "1") == 0
+    assert png.read_bytes() != before
+
+
 def test_another_vqvae_is_refused(
     trained: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    latent = Path("outputs/demo/model/vqvae/latent.json")
+    latent = Path("outputs/demo/vqvae/model/latent.json")
     latent.write_text(json.dumps({"shift": 0.5, "scale": 2.0}))
 
     assert run("generate", trained) == 1
@@ -101,23 +129,49 @@ def test_generating_needs_a_trained_model(
 
 
 def test_the_validation_glyphs_are_scored(
-    trained: Path, monkeypatch: pytest.MonkeyPatch
+    trained: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # The real metric downloads a pretrained network.
-    monkeypatch.setattr(
-        evaluate,
-        "learned_perceptual_image_patch_similarity",
-        lambda a, b, reduction: (a - b).abs().mean(dim=(1, 2, 3)),
-    )
+    FakeLpips.built = FakeFid.built = 0
+    monkeypatch.setattr(metrics, "LearnedPerceptualImagePatchSimilarity", FakeLpips)
+    monkeypatch.setattr(metrics, "FrechetInceptionDistance", FakeFid)
 
     assert run("evaluate", trained, "--evaluate.sample-steps", "2") == 0
+    assert "fewer glyphs than the 2048 features" in capsys.readouterr().out
 
-    output = Path("outputs/demo/eval")
+    output = Path("outputs/demo/evaluate")
     report = json.loads((output / "metrics.json").read_text())
-    for split in ("train", "val"):
-        glyphs = Path(f"outputs/demo/splits/{split}.txt").read_text("utf-8").split()
-        assert report[split]["glyphs"] == len(glyphs)
-        assert set(report[split]["mean"]) == {"lpips", "psnr", "ssim"}
-        for folder in ("gen", "gt"):
-            assert len(list((output / split / folder).iterdir())) == len(glyphs)
-        assert (output / split / "worst.png").is_file()
+    glyphs = Path("outputs/demo/splits/val.txt").read_text("utf-8").split()
+    assert report["glyphs"] == len(glyphs)
+    assert set(report["scores"]) == {"lpips", "psnr", "ssim", "fid"}
+    assert report["scores"]["fid"] > 0
+    for folder in ("generated", "target"):
+        assert len(list((output / folder).iterdir())) == len(glyphs)
+    # Each is made once, not once per batch.
+    assert FakeLpips.built == FakeFid.built == 1
+
+
+def test_the_metrics_of_a_batch_are_those_of_each_glyph_alone() -> None:
+    generator = torch.Generator().manual_seed(0)
+    drawn = torch.rand(5, 1, 32, 32, generator=generator) * 2 - 1
+    truth = torch.rand(5, 1, 32, 32, generator=generator) * 2 - 1
+
+    batch = evaluate._metrics(
+        drawn,
+        truth,
+        cast("LearnedPerceptualImagePatchSimilarity", FakeLpips(reduction="none")),
+    )
+
+    for i in range(5):
+        alone = (drawn[i : i + 1], truth[i : i + 1])
+        assert batch["psnr"][i] == pytest.approx(
+            peak_signal_noise_ratio(*alone, data_range=2.0).item(), abs=1e-4
+        )
+        assert batch["ssim"][i] == pytest.approx(
+            cast(
+                "torch.Tensor",
+                structural_similarity_index_measure(*alone, data_range=2.0),
+            ).item(),
+            abs=1e-5,
+        )

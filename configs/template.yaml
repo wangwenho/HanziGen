@@ -1,152 +1,65 @@
-# Every setting, with its default value. One file per font, used by all steps.
-#
-#   uv run hanzigen init data/fonts/my-font   (writes configs/my-font.yaml)
-#   uv run hanzigen run --config configs/my-font.yaml
-#
-# `run` downloads the reference font if needed, then runs these steps. Each can
-# also be run by itself with the same --config:
-#
-#   uv run hanzigen analyze       what the font is missing (not part of `run`)
-#   uv run hanzigen train-vqvae   stage 1 (uses `data` and `vqvae`)
-#   uv run hanzigen train-ldm     stage 2 (uses `data` and `ldm`)
-#   uv run hanzigen generate      draw the missing glyphs (uses `inference`)
-#   uv run hanzigen vectorize     turn them into outlines (uses `vectorize`)
-#   uv run hanzigen package       write the new font (uses `package`)
-#   uv run hanzigen evaluate      score the model on the validation glyphs
-#                                 (uses `evaluate`, not part of `run`)
-#
-# Results are in outputs/<name>/; the font is in outputs/<name>/fonts/.
-#
-# Only `name` and `font.target` must be changed. A line you delete falls back to
-# its default.
-#
-# Training that stops early continues when you run the same command again. A
-# finished stage is skipped. To train it differently, use another `name`.
-
-# Required. Names the output folder.
-name: my-font
-
 font:
-  # Required. Your font file, or a folder that holds it.
-  target: data/fonts/my-font
-  # Font that shows the model each character's structure: a font file or folder.
-  # To download Jigmo to this location, run: uv run hanzigen fetch
+  target: data/fonts/<target-font>
   reference: data/fonts/jigmo
 
-# Glyph images used for training.
 data:
-  # Width and height in pixels.
   img_size: 512
-  # Margin around the em box, as a fraction of its size. Training tells you if
-  # it is too small for your font.
-  padding: 0.10
-  # Height of your font, in font units, to place in the middle of the image.
-  # null uses the middle of the typographic ascender and descender. Set it only
-  # if glyphs come out too high or too low.
-  vertical_center: null
-  # Share of characters used for training and for validation. Must add up to 1.
+  padding: 0.1
   split_ratios: [0.8, 0.2]
   split_seed: 2027
 
-# How training runs. Changing these does not change the result.
 hardware:
-  # Which GPU to use, counting from 0.
-  gpu: 0
-  # true compiles the U-Net of stage 2 with torch.compile.
+  accelerator: auto
+  devices: [0]
+  save_memory: false
   compile: false
+  num_workers: 4
 
-# Stage 1: learns to compress and restore glyph images.
 vqvae:
-  # Model architecture (a diffusers JSON file). Copy it to try your own.
-  architecture: configs/models/vqvae.json
-  # Lower it if you run out of GPU memory.
   batch_size: 8
   epochs: 100
-  # Learning rate.
-  lr: 1.0e-3
-  # bf16-mixed saves GPU memory. Use 32-true if your GPU does not support it.
-  # 16-mixed can make the VQ-VAE diverge.
+  lr: 0.001
+  min_lr: 1.0e-06
+  grad_clip: 1.0
   precision: bf16-mixed
-  # Processes that prepare images while the GPU trains.
-  num_workers: 4
-  # Save a grid of sample glyphs every this many epochs.
-  sample_every: 5
-  # Fixes the initial weights, the order of the data and the noise.
   seed: 2027
+  preview_every: 10
+  commitment_cost: 0.25
 
-# Stage 2: learns to draw characters in the style of your font.
 ldm:
-  architecture: configs/models/unet.json
   batch_size: 16
   epochs: 200
-  lr: 3.0e-4
-  # Compute LPIPS on the validation glyphs every this many epochs; the best of
-  # these is kept. About a minute each on an RTX 3090.
-  score_every: 10
-  # Moving averages of the U-Net weights, for example [0.999, 0.9999]. Each is
-  # drawn and scored next to the raw weights, and the best is saved as
-  # model_ema<decay>. Empty: none.
-  ema_decays: []
+  lr: 0.0003
+  min_lr: 1.0e-06
+  grad_clip: 1.0
   precision: bf16-mixed
-  num_workers: 4
-  sample_every: 5
   seed: 2027
-
-# Drawing the missing characters.
-inference:
-  # Which characters your font should have; the missing ones are drawn. You can
-  # decide after running `analyze`, which shows what is missing from each. This
-  # does not affect training.
-  #   unicode/core2020      common characters across all regions
-  #   unicode/unihan        every Chinese character in Unicode
-  #   unicode/unihan/basic  one Unicode block: basic, ext_a ... ext_j, compat,
-  #                         compat_supp
-  #   tw  cn  hk  jp  kr    everything used in one region
-  #   tw/jf7000/base        justfont's 6,373 characters for Taiwan
-  #   jp/jis  jp/jis/l1     a single standard, or one of its levels
-  #   [jp/jis/l1, jp/joyo]  several together
-  #   path/to/chars.txt     your own list, one character per line
-  charset: unicode/core2020
-  # Draw exactly these characters instead, for example "龘靐". Empty: what the
-  # font is missing from `charset`.
-  chars: ""
-  # Glyphs drawn at once. Only affects speed and memory.
-  batch_size: 16
-  # More steps are slower and may look better.
+  preview_every: 10
+  score_every: 10
+  score_batch_size: 16
   sample_steps: 50
-  seed: 2027
+  timesteps: 1000
+  beta_start: 0.00085
+  beta_end: 0.012
 
-# Tracing the drawn glyphs into outlines. Lengths are in pixels of the image.
-vectorize:
-  # Grey level (1-255) below which a pixel is ink. Higher makes strokes bolder.
-  threshold: 128
-  # Drop specks smaller than this across.
-  speck_size: 4
-  # Turns of at least this many degrees stay sharp corners.
-  corner_angle: 30
-  # Largest distance of an outline from the edge in the image. Larger gives
-  # smoother, simpler outlines; smaller follows the image more closely.
-  tolerance: 0.25
-  # Shortest stretch taken to be a straight line.
-  min_line: 12
-  # Processes that trace in parallel.
-  num_workers: 8
-
-# Writing the new font.
-package:
-  # Family name of the new font. Empty: the original name followed by HanziGen.
-  # Choose another name if the license of the font reserves the original one.
-  family_name: ""
-  # Largest distance, in font units, between a traced curve and the TrueType one.
-  curve_error: 1.0
-
-# Scoring the model (`evaluate`; not needed to make a font).
 evaluate:
-  # Which glyphs to score, each reported on its own: train, val.
-  splits: [train, val]
   batch_size: 16
   sample_steps: 50
-  # 0 is the noise training scores with.
-  seed: 0
-  # Glyphs of the highest LPIPS shown in worst.png.
-  worst: 16
+  seed: 2027
+  fid_features: 2048
+
+generate:
+  charsets:
+    - data/charsets/unicode/core2020/all.txt
+  batch_size: 16
+  sample_steps: 50
+  seed: 2027
+
+vectorize:
+  threshold: 128
+  speck_size_px: 4.0
+  tolerance_px: 0.5
+
+package:
+  family_name: my-font
+  curve_error_units: 1.0

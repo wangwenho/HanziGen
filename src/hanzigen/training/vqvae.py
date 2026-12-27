@@ -8,16 +8,32 @@ from diffusers.models.autoencoders.vq_model import VQModel
 from lightning.pytorch.utilities.types import OptimizerLRScheduler
 from torch.nn.functional import mse_loss
 
-from hanzigen.data.dataset import GlyphBatch
+from hanzigen.dataset.pairs import GlyphBatch
+from hanzigen.models.factory import save_memory_in_training
 from hanzigen.training.optim import adam_with_cosine_decay
 
 
 class VQVAEModule(L.LightningModule):
-    def __init__(self, model: VQModel, lr: float, epochs: int) -> None:
+    PREVIEW_LABELS = ("original", "restored")
+
+    def __init__(
+        self,
+        model: VQModel,
+        lr: float,
+        min_lr: float,
+        epochs: int,
+        save_memory: bool,
+    ) -> None:
         super().__init__()
         self.model = model
         self.lr = lr
+        self.min_lr = min_lr
         self.epochs = epochs
+        self.save_memory = save_memory
+
+    def setup(self, stage: str) -> None:
+        if self.save_memory:
+            save_memory_in_training(self.model)
 
     def training_step(self, batch: GlyphBatch, batch_idx: int) -> torch.Tensor:
         return self._step(batch, "train")
@@ -31,31 +47,31 @@ class VQVAEModule(L.LightningModule):
         output = self.model(images)
         reconstruction = mse_loss(output.sample, images)
         loss = reconstruction + output.commit_loss
+        size, across = len(images), stage == "val"
+        self.log(
+            f"{stage}/loss", loss, prog_bar=True, batch_size=size, sync_dist=across
+        )
+        # The progress bar has room for the total only; its parts go to the curves.
         self.log_dict(
             {
-                f"{stage}/loss": loss,
                 f"{stage}/reconstruction": reconstruction,
                 f"{stage}/quantization": output.commit_loss,
             },
-            batch_size=len(images),
-            prog_bar=True,
+            batch_size=size,
+            sync_dist=across,
         )
         return loss
 
     def configure_optimizers(self) -> OptimizerLRScheduler:
-        return adam_with_cosine_decay(self.model.parameters(), self.lr, self.epochs)
+        return adam_with_cosine_decay(
+            self.model.parameters(), self.lr, self.min_lr, self.epochs
+        )
 
     @torch.no_grad()
     def preview(self, batch: GlyphBatch) -> list[torch.Tensor]:
-        """Columns: target, restored, reference, restored."""
-        target = batch["target"].to(self.device)
-        reference = batch["reference"].to(self.device)
-        return [
-            target,
-            self.model(target).sample,
-            reference,
-            self.model(reference).sample,
-        ]
+        """Columns: original, restored. The target glyphs, then the reference."""
+        images = torch.cat([batch["target"], batch["reference"]]).to(self.device)
+        return [images, self.model(images).sample]
 
     def export(self, directory: Path) -> None:
         self.model.save_pretrained(directory)

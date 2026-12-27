@@ -16,24 +16,18 @@ from hanzigen.fonts.stack import FontStack, Glyph
 
 
 class GlyphRenderer:
-    def __init__(
-        self,
-        fonts: FontStack,
-        img_size: int = 512,
-        padding: float = 0.10,
-        vertical_center: float | None = None,
-    ) -> None:
+    """Draws glyphs of `fonts` on square canvases of `img_size` pixels. A glyph
+    is centred horizontally on its advance width and vertically on the middle of
+    the ascender and descender of its font."""
+
+    def __init__(self, fonts: FontStack, img_size: int, padding: float) -> None:
         self.fonts = fonts
         self.img_size = img_size
         self.padding = padding
-        self.vertical_center = vertical_center
 
     def center_of(self, glyph: Glyph) -> tuple[float, float]:
         """The point, in font units, that lands in the middle of the canvas."""
-        y = self.vertical_center
-        if y is None:
-            y = glyph.metrics.vertical_center
-        return glyph.advance / 2, y
+        return glyph.advance / 2, glyph.metrics.vertical_center
 
     def transform(self, glyph: Glyph) -> Transform:
         """Font units to canvas pixels, both with the y axis pointing up."""

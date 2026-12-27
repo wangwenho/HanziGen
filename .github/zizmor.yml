@@ -1,0 +1,7 @@
+# Actions are named by their version tag, not by a commit: easier to read, and
+# Dependabot alerts cover them.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "*": ref-pin

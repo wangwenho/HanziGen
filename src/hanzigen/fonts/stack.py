@@ -8,6 +8,8 @@ from typing import Any
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
+from hanzigen.charsets import han_codepoints
+
 FONT_SUFFIXES = {".ttf", ".otf", ".ttc"}
 
 
@@ -19,6 +21,18 @@ def find_font_files(path: Path) -> list[Path]:
     if not files:
         raise FileNotFoundError(f"no font file (.ttf, .otf, .ttc) found in {path}")
     return files
+
+
+def open_target(path: Path) -> FontStack:
+    """The font to complete: the one file in its folder, or its volumes, which
+    hold different characters. Of two weights only one would be learned."""
+    fonts = FontStack(path)
+    if variants := fonts.variants():
+        raise ValueError(
+            f"{path} holds variants of one font, such as {variants[0]} and "
+            f"{variants[1]}: keep one weight there, with all its volumes"
+        )
+    return fonts
 
 
 @dataclass(frozen=True)
@@ -83,6 +97,18 @@ class FontStack:
             self._faces = [_Face.open(path) for path in self.paths]
             self._pid = os.getpid()
         return self._faces
+
+    def variants(self) -> tuple[str, str] | None:
+        """Two files that share most of their Chinese characters, such as two
+        weights of a family: volumes of one font share next to none."""
+        seen: list[tuple[str, set[int]]] = []
+        for path, face in zip(self.paths, self._open_faces(), strict=True):
+            han = face.cmap.keys() & han_codepoints()
+            for other, theirs in seen:
+                if len(han & theirs) * 2 > min(len(han), len(theirs)):
+                    return other, path.name
+            seen.append((path.name, han))
+        return None
 
     def codepoints(self) -> set[int]:
         """Code points in any cmap. Some of their glyphs may be empty."""

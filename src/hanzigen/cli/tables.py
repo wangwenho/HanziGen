@@ -4,10 +4,9 @@ from rich import box
 from rich.console import Console
 from rich.table import Table
 
+from hanzigen.charsets import CHARSETS_DIR
 from hanzigen.fonts.coverage import CharsetCoverage
-
-# Narrower than this, rich would cut off numbers; let the terminal wrap instead.
-MIN_WIDTH = 100
+from hanzigen.terminal import console
 
 
 def coverage_color(percent: int) -> str:
@@ -21,18 +20,18 @@ def print_coverage(
 ) -> None:
     """One row per charset, with the two fonts side by side."""
     table = Table(box=box.ROUNDED)
-    table.add_column("charset", no_wrap=True)
+    table.add_column(f"charset ({CHARSETS_DIR.as_posix()}/)", no_wrap=True)
     for font in ("target", "reference"):
         for column in ("covered", "missing", "%"):
             table.add_column(f"{font}\n{column}", justify="right", no_wrap=True)
 
+    region = None
     for rows in zip(target, reference, strict=True):
-        name, depth = rows[0].name, rows[0].depth
-        # An "all" row would repeat the numbers of the standard above it.
-        if name.endswith("/all"):
-            continue
-        if depth == 0:
+        name = rows[0].name
+        first = name.split("/")[0]
+        if first != region:
             table.add_section()
+            region = first
         cells = []
         for row in rows:
             cells += [
@@ -40,8 +39,8 @@ def print_coverage(
                 f"{len(row.missing):,}",
                 f"[{coverage_color(row.percent)}]{row.percent}%[/]",
             ]
-        table.add_row("  " * depth + name, *cells, style="bold" if depth == 0 else None)
+        table.add_row(name, *cells, style="bold" if name.endswith("/") else None)
 
-    console = Console()
-    console.width = max(console.width, MIN_WIDTH)
-    console.print(table)
+    # Narrower than the table, rich would cut off numbers; let the terminal wrap.
+    width = console.measure(table, options=console.options.update_width(1000)).maximum
+    Console(width=max(console.width, width)).print(table)

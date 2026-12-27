@@ -1,50 +1,101 @@
 """Every setting is defined here.
 
-pydantic validates the values, and tyro turns each field and its docstring into
-a command-line flag.
+pydantic validates the values and tyro turns each field into a command-line flag.
+The one-line docstring under a field, and the one of its section, are its only
+documentation: `--help` shows them. A `#` comment next to a field would show up
+there too, so there are none.
 """
 
+import re
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
+import tyro
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
     NonNegativeFloat,
     NonNegativeInt,
+    PlainSerializer,
     PositiveFloat,
     PositiveInt,
     field_validator,
+    model_validator,
 )
 
-from hanzigen.charsets.registry import PRESETS
+from hanzigen.charsets import CHARSETS_DIR, check_list
+from hanzigen.models.architecture import size_step
+from hanzigen.seeds import SCORE_SEED
+
+# Stands for the font of your own: the one setting that has to be changed.
+TARGET_PLACEHOLDER = Path("data/fonts/<target-font>")
+
+
+def file_name(value: str) -> str:
+    value = value.strip()
+    if value in ("", ".", "..") or re.search(r'[\\/:*?"<>|\x00-\x1f]', value):
+        raise ValueError(
+            f'this names a file or folder: not empty, without \\ / : * ? " < > |, '
+            f"got {value!r}"
+        )
+    return value
+
+
+FileName = Annotated[str, AfterValidator(file_name)]
+# Written with forward slashes, so that a file is the same on every system.
+ConfigPath = Annotated[Path, PlainSerializer(Path.as_posix, when_used="json")]
 
 
 class Section(BaseModel):
-    # A typo in the YAML file is an error instead of being silently ignored.
-    model_config = ConfigDict(extra="forbid")
+    """A group of settings; a misspelled one is an error, not ignored."""
+
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
 
 class FontConfig(Section):
-    target: Path
-    """Target font: a directory or a single font file."""
-    reference: Path = Path("data/fonts/jigmo")
-    """Reference font. `hanzigen fetch` downloads Jigmo to the default path."""
+    """The fonts."""
+
+    target: ConfigPath = TARGET_PLACEHOLDER
+    """The folder of the font to complete: a .ttf or .otf, or all its volumes."""
+    reference: ConfigPath = Path("data/fonts/jigmo")
+    """The folder of the font that gives each character its structure."""
+
+    @field_validator("target", "reference")
+    @classmethod
+    def _a_folder(cls, value: Path) -> Path:
+        if value.is_file():
+            raise ValueError(
+                f"name the folder that holds the font, such as {value.parent}, "
+                "not the file"
+            )
+        return value
 
 
 class DataConfig(Section):
+    """The glyph images."""
+
     img_size: PositiveInt = 512
-    """Width and height of glyph images, in pixels."""
+    """Width and height of the glyph images in pixels, a multiple of 64."""
     padding: NonNegativeFloat = 0.10
     """Margin around the em box, as a fraction of its size."""
-    vertical_center: float | None = None
-    """Height, in target font units, to place in the middle of the image.
-    Defaults to the middle of the typographic ascender and descender."""
     split_ratios: tuple[PositiveFloat, PositiveFloat] = (0.8, 0.2)
-    """Train and validation ratios. They must add up to 1."""
+    """Shares of characters for training and validation, adding up to 1."""
     split_seed: int = 2027
+    """Seed that decides which characters are for training and validation."""
+
+    @field_validator("img_size")
+    @classmethod
+    def _the_models_can_halve_it(cls, value: int) -> int:
+        step = size_step()
+        if value % step:
+            raise ValueError(
+                f"img_size must be a multiple of {step}, which the models halve "
+                f"it by, got {value}"
+            )
+        return value
 
     @field_validator("split_ratios")
     @classmethod
@@ -55,143 +106,199 @@ class DataConfig(Section):
 
 
 class HardwareConfig(Section):
-    """How training runs. It does not change the result."""
+    """Devices and speed; none of these changes the result."""
 
-    gpu: NonNegativeInt = 0
-    """Which GPU to use, counting from 0."""
+    accelerator: Literal["auto", "cuda", "mps", "cpu"] = "auto"
+    """What to run on; auto takes an NVIDIA GPU, else an Apple GPU, else the CPU."""
+    devices: Annotated[list[NonNegativeInt], Field(min_length=1)] = [0]
+    """NVIDIA GPUs to use, from 0: training uses all, other steps the first."""
+    save_memory: bool = False
+    """Use less GPU memory in training, at the cost of speed."""
     compile: bool = False
-    """Compile the U-Net with torch.compile (stage 2)."""
+    """Compile the U-Net of stage 2 to train faster; needs a C compiler."""
+    num_workers: NonNegativeInt = 4
+    """Worker processes that render glyphs and trace outlines."""
+
+    @field_validator("devices", mode="before", json_schema_input_type=int | list[int])
+    @classmethod
+    def _allow_a_single_gpu(cls, value: object) -> object:
+        return [value] if isinstance(value, int) else value
+
+    @field_validator("devices")
+    @classmethod
+    def _each_gpu_once(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError(f"a GPU can be listed once, got {value}")
+        return value
 
 
 class TrainConfig(Section):
-    architecture: Path
-    """Model architecture: a diffusers JSON file."""
+    """What both training stages have in common."""
+
     batch_size: PositiveInt
+    """Glyphs per training step, across all GPUs."""
     epochs: PositiveInt
+    """Passes over the training glyphs."""
     lr: PositiveFloat
+    """Initial learning rate."""
+    min_lr: PositiveFloat = 1e-6
+    """Final learning rate of the cosine schedule."""
+    grad_clip: NonNegativeFloat = 1.0
+    """Largest gradient norm; 0 never clips."""
     precision: Literal["16-mixed", "bf16-mixed", "32-true"] = "bf16-mixed"
-    """Mixed precision saves GPU memory. 16-mixed can make the VQ-VAE diverge."""
-    num_workers: NonNegativeInt = 4
-    """Processes that render glyphs."""
-    sample_every: PositiveInt = 5
-    """Save a grid of sample glyphs every this many epochs."""
+    """Numeric precision of training."""
     seed: int = 2027
-    """Fixes the initial weights, the order of the data and the noise."""
+    """Seed of the initial weights, the data order and the noise."""
+    preview_every: PositiveInt = 10
+    """Save a preview grid every this many epochs."""
 
 
 class VQVAEConfig(TrainConfig):
-    architecture: Path = Path("configs/models/vqvae.json")
+    """Stage 1, the VQ-VAE: learns to compress and restore glyph images."""
+
     batch_size: PositiveInt = 8
+    """Glyphs per training step, across all GPUs."""
     epochs: PositiveInt = 100
+    """Passes over the training glyphs."""
     lr: PositiveFloat = 1e-3
+    """Initial learning rate."""
+    commitment_cost: PositiveFloat = 0.25
+    """Weight of the commitment loss (beta in the VQ-VAE paper)."""
 
 
 class LDMConfig(TrainConfig):
-    architecture: Path = Path("configs/models/unet.json")
+    """Stage 2, the U-Net: learns to draw glyphs in the style of the font."""
+
     batch_size: PositiveInt = 16
+    """Glyphs per training step, across all GPUs."""
     epochs: PositiveInt = 200
+    """Passes over the training glyphs."""
     lr: PositiveFloat = 3e-4
+    """Initial learning rate."""
     score_every: PositiveInt = 10
-    """Draw the validation glyphs and compute LPIPS every this many epochs. The
-    best of these is the model that is kept."""
-    ema_decays: list[Annotated[float, Field(gt=0, lt=1)]] = []
-    """Also keep exponential moving averages of the U-Net weights with these decays
-    (for example 0.999 0.9999), draw and score them next to the raw weights, and
-    save the best of each as `model_ema<decay>`. Empty: no average."""
-
-
-class InferenceConfig(Section):
-    """Used by `generate`."""
-
-    charset: Annotated[list[str], Field(min_length=1)] = ["unicode/core2020"]
-    """Characters the font should have: preset names or text files with one
-    character per line. `generate` draws the missing ones."""
-    chars: str = ""
-    """Draw exactly these characters instead, for example to try a model."""
-    batch_size: PositiveInt = 16
-    """Glyphs generated at once. Lower it if you run out of memory."""
+    """Compute LPIPS every this many epochs; the best model is kept."""
+    score_batch_size: PositiveInt = 16
+    """Glyphs drawn at once when scoring."""
     sample_steps: PositiveInt = 50
-    """Number of DDIM sampling steps."""
+    """DDIM steps of the previews and the score."""
+    timesteps: PositiveInt = 1000
+    """Steps of the diffusion noising process."""
+    beta_start: PositiveFloat = 0.00085
+    """Noise added at the first step of the sigmoid schedule."""
+    beta_end: PositiveFloat = 0.012
+    """Noise added at the last step."""
+
+    @model_validator(mode="after")
+    def _noise_rises(self) -> Self:
+        if self.beta_start >= self.beta_end:
+            raise ValueError("beta_start must be smaller than beta_end")
+        return self
+
+
+class EvaluateConfig(Section):
+    """Scoring the model on the validation glyphs."""
+
+    batch_size: PositiveInt = 16
+    """Glyphs drawn at once."""
+    sample_steps: PositiveInt = 50
+    """DDIM steps."""
+    seed: int = SCORE_SEED
+    """Seed of the noise each glyph starts from."""
+    fid_features: Literal[64, 192, 768, 2048] = 2048
+    """Size of the Inception features of the FID."""
+
+
+class GenerateConfig(Section):
+    """Drawing the missing glyphs."""
+
+    charsets: Annotated[list[ConfigPath], Field(min_length=1)] = [
+        CHARSETS_DIR / "unicode" / "core2020" / "all.txt"
+    ]
+    """Characters wanted: .txt lists, one character per line, as in data/charsets/."""
+    batch_size: PositiveInt = 16
+    """Glyphs drawn at once."""
+    sample_steps: PositiveInt = 50
+    """DDIM steps."""
     seed: int = 2027
+    """Seed of the noise each glyph starts from."""
 
-    @field_validator("charset", mode="before")
+    @field_validator("charsets")
     @classmethod
-    def _allow_a_single_name(cls, value: object) -> object:
-        return [value] if isinstance(value, str) else value
-
-    @field_validator("charset")
-    @classmethod
-    def _presets_or_files(cls, value: list[str]) -> list[str]:
-        for item in value:
-            if item not in PRESETS and not Path(item).is_file():
-                raise ValueError(
-                    f"{item!r} is neither a file nor a preset such as jp, jp/jis "
-                    "or jp/jis/l1 (`hanzigen analyze` lists them all)"
-                )
+    def _each_is_a_list(cls, value: list[Path]) -> list[Path]:
+        for path in value:
+            check_list(path)
         return value
 
 
 class VectorizeConfig(Section):
-    """Used by `vectorize`: how the outlines are traced."""
+    """Tracing the glyph images into outlines."""
 
     threshold: Annotated[int, Field(ge=1, le=255)] = 128
-    """Grey level below which a pixel is ink. Higher makes strokes bolder."""
-    speck_size: NonNegativeFloat = 4
+    """Grey level below which a pixel is ink."""
+    speck_size_px: NonNegativeFloat = 4
     """Drop specks smaller than this many pixels across."""
-    corner_angle: Annotated[float, Field(gt=0, le=180)] = 30
-    """Turns of at least this many degrees are sharp corners; gentler ones are
-    smoothed."""
-    tolerance: PositiveFloat = 0.25
-    """Largest distance, in pixels, of an outline from the edge in the image.
-    Smaller follows the image more closely and keeps more of its unevenness."""
-    min_line: PositiveFloat = 12
-    """Shortest stretch, in pixels, that is taken to be a straight line."""
-    num_workers: NonNegativeInt = 8
-    """Processes that trace glyphs."""
-
-
-class EvaluateConfig(Section):
-    """Used by `evaluate`."""
-
-    splits: Annotated[list[Literal["train", "val"]], Field(min_length=1)] = [
-        "train",
-        "val",
-    ]
-    """Which glyphs to score; each set is reported on its own."""
-    batch_size: PositiveInt = 16
-    sample_steps: PositiveInt = 50
-    seed: int = 0
-    """0 is the noise training scores with."""
-    worst: PositiveInt = 16
-    """Glyphs of the highest LPIPS shown in `worst.png`."""
+    tolerance_px: PositiveFloat = 0.5
+    """Largest distance of an outline from the edge in the image, in pixels."""
 
 
 class PackageConfig(Section):
-    """Used by `package`."""
+    """The new font."""
 
-    family_name: str = ""
-    """Family name of the new font. Empty: the name of the target font followed by
-    HanziGen. Some licenses reserve the original name: then choose another."""
-    curve_error: PositiveFloat = 1.0
-    """Largest distance, in font units, between a traced curve and the TrueType
-    one. Smaller follows the outline more closely and makes a larger file."""
+    family_name: FileName = "my-font"
+    """Family name and file name of the new font."""
+    curve_error_units: PositiveFloat = 1.0
+    """Largest error of the curves of a .ttf, in font units; .otf needs none."""
 
 
 class Config(Section):
-    """One file per font, covering every step."""
+    """The settings of one run."""
 
-    name: str = Field(pattern=r"^[^/\\]+$")
-    """Name of the output directory."""
-    font: FontConfig
+    name: Annotated[FileName, tyro.conf.Suppress] = "my-project"
+    """The name of the config file: names outputs/<name>/ and the experiment."""
+    font: FontConfig = Field(default_factory=FontConfig)
     data: DataConfig = Field(default_factory=DataConfig)
     hardware: HardwareConfig = Field(default_factory=HardwareConfig)
     vqvae: VQVAEConfig = Field(default_factory=VQVAEConfig)
     ldm: LDMConfig = Field(default_factory=LDMConfig)
-    inference: InferenceConfig = Field(default_factory=InferenceConfig)
+    evaluate: EvaluateConfig = Field(default_factory=EvaluateConfig)
+    generate: GenerateConfig = Field(default_factory=GenerateConfig)
     vectorize: VectorizeConfig = Field(default_factory=VectorizeConfig)
     package: PackageConfig = Field(default_factory=PackageConfig)
-    evaluate: EvaluateConfig = Field(default_factory=EvaluateConfig)
+
+    @model_validator(mode="after")
+    def _batches_split_between_gpus(self) -> Self:
+        if self.hardware.accelerator in ("mps", "cpu"):
+            return self  # `hardware.devices` is not used
+        gpus = len(self.hardware.devices)
+        for name in ("vqvae", "ldm"):
+            batch_size = getattr(self, name).batch_size
+            if batch_size % gpus:
+                raise ValueError(
+                    f"{name}.batch_size is {batch_size}, which {gpus} GPUs "
+                    "(hardware.devices) cannot share evenly"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _steps_fit_the_noising_process(self) -> Self:
+        for name in ("ldm", "evaluate", "generate"):
+            steps = getattr(self, name).sample_steps
+            if steps > self.ldm.timesteps:
+                raise ValueError(
+                    f"{name}.sample_steps is {steps}, more than the "
+                    f"{self.ldm.timesteps} ldm.timesteps"
+                )
+        return self
 
 
 def load_config(path: Path) -> Config:
-    return Config.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    """The settings in `path`, named after the file."""
+    content = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if isinstance(content, dict):
+        if "name" in content:
+            raise ValueError(
+                "`name` is not a setting: the file name names the outputs. "
+                "Delete the line."
+            )
+        content |= {"name": path.stem}
+    return Config.model_validate(content)

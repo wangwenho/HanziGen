@@ -13,13 +13,23 @@ wheels/
 .pytest_cache/
 .ruff_cache/
 
-# Anchored with "/" so that src/hanzigen/data and fonts are not ignored.
+# Anchored with "/" so that only the folders at the top are ignored.
 
-# Fonts
-/data/
+# Your fonts and character lists. The built-in lists in data/charsets/ are
+# tracked; data/charsets/custom/ is yours, except the list to try things with.
+/data/*
+!/data/charsets/
+/data/charsets/custom/*
+!/data/charsets/custom/example/
+
+# Your settings; only the template is kept
+/configs/*
+!/configs/template.yaml
 
 # Training, generation and evaluation outputs
 /outputs/
+/*.log
+/mlflow/
 /mlruns/
 mlruns.db
 

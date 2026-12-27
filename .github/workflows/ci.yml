@@ -15,18 +15,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       UV_NO_SYNC: "1" # keep the CPU build of PyTorch installed below
+      RUFF_OUTPUT_FORMAT: github # annotate the lines of a pull request
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
         with:
-          enable-cache: true
+          version: latest-known
+          require-checksums: true
       - run: uv sync --locked --no-group cu130 --group cpu
-      - run: uv run ruff format --check
-      - run: uv run ruff check --output-format=github
-      - run: uv run ty check
+      # The git hooks of prek.toml: lint, format, types and file checks.
+      - run: uv run prek run --all-files --show-diff-on-failure
+
+  test:
+    strategy:
+      fail-fast: false # a failure on one system says nothing about the others
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      UV_NO_SYNC: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+      - run: uv sync --locked --no-group cu130 --group cpu
       - run: uv run pytest

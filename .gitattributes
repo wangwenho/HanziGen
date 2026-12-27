@@ -1,0 +1,2 @@
+# The same line endings on every system, whatever core.autocrlf says.
+* text=auto eol=lf

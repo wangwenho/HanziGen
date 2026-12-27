@@ -1,0 +1,27 @@
+# Git hooks, run by prek: `uv run prek install` once, then on every commit.
+# CI runs the same ones.
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "trailing-whitespace", args = ["--markdown-linebreak-ext=md"] },
+  # The drawings and the license text stay as they were made.
+  { id = "end-of-file-fixer", exclude = "^(assets/|LICENSE$)" },
+  { id = "mixed-line-ending" },
+  { id = "check-added-large-files", args = ["--maxkb=1024"] },
+  { id = "check-merge-conflict" },
+  { id = "check-case-conflict" },
+  { id = "check-yaml" },
+  { id = "check-toml" },
+  { id = "check-json" },
+]
+
+# The tools of uv.lock. The lock is checked first: `uv run` would update it.
+[[repos]]
+repo = "local"
+hooks = [
+  { id = "uv-lock", name = "uv lock --check", language = "system", entry = "uv lock --check", files = "^(pyproject\\.toml|uv\\.lock)$", pass_filenames = false },
+  { id = "ruff-check", name = "ruff check", language = "system", entry = "uv run ruff check --fix", types_or = ["python", "pyi"] },
+  { id = "ruff-format", name = "ruff format", language = "system", entry = "uv run ruff format", types_or = ["python", "pyi"] },
+  { id = "ty", name = "ty check", language = "system", entry = "uv run ty check", types = ["python"], pass_filenames = false },
+  { id = "zizmor", name = "zizmor", language = "system", entry = "uv run zizmor --offline", files = "^\\.github/(workflows/|dependabot\\.yml$)" },
+]

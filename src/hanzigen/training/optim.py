@@ -3,14 +3,12 @@ from collections.abc import Iterable
 import torch
 from lightning.pytorch.utilities.types import OptimizerLRScheduler
 
-MIN_LR = 1e-6
-
 
 def adam_with_cosine_decay(
-    parameters: Iterable[torch.nn.Parameter], lr: float, epochs: int
+    parameters: Iterable[torch.nn.Parameter], lr: float, min_lr: float, epochs: int
 ) -> OptimizerLRScheduler:
     optimizer = torch.optim.Adam(parameters, lr=lr)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-        optimizer, T_max=epochs, eta_min=MIN_LR
+        optimizer, T_max=epochs, eta_min=min_lr
     )
     return {"optimizer": optimizer, "lr_scheduler": scheduler}
