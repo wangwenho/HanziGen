@@ -23,11 +23,12 @@ def load_vqvae(directory: Path) -> VQModel:
     return _fix_quantizer(model, model.quantize.beta)
 
 
-def save_memory_in_training(model: VQModel) -> None:
-    """Recompute activations in the backward pass: about 60% less GPU memory at
-    512 px, for 30% more time. diffusers supports it in the encoder and decoder
-    but does not declare it on VQModel. It adds functions to the model that cannot
-    be pickled, so a training that starts processes calls this inside each."""
+def save_memory_in_training(model: VQModel | UNet2DModel) -> None:
+    """Recompute activations in the backward pass instead of keeping them: less
+    GPU memory, for more time, and the same gradients. diffusers supports it in
+    the encoder and decoder of a VQModel but does not declare it there. It adds
+    functions to the model that cannot be pickled, so a training that starts
+    processes calls this inside each."""
     model._supports_gradient_checkpointing = True
     model.enable_gradient_checkpointing()
 

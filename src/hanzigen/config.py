@@ -113,7 +113,7 @@ class HardwareConfig(Section):
     devices: Annotated[list[NonNegativeInt], Field(min_length=1)] = [0]
     """NVIDIA GPUs to use, from 0: training uses all, other steps the first."""
     save_memory: bool = False
-    """Use less GPU memory in stage 1, at the cost of speed."""
+    """Use less GPU memory in training, at the cost of speed."""
     compile: bool = False
     """Compile the U-Net of stage 2 to train faster; needs a C compiler."""
     num_workers: NonNegativeInt = 4

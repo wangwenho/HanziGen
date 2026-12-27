@@ -18,7 +18,7 @@ logging.getLogger("lightning.pytorch.loggers.mlflow").setLevel(logging.ERROR)
 
 # Warnings about what is meant to be so here.
 for message in (
-    # `train/<stage>` holds the record and the previews next to the checkpoints.
+    # `checkpoints/` holds the record next to the checkpoints.
     r"Checkpoint directory .* exists and is not empty",
     # The VQ-VAE of stage 2 and the LPIPS network are frozen.
     r"Found \d+ module\(s\) in eval mode",

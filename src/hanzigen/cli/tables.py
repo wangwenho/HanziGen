@@ -4,6 +4,7 @@ from rich import box
 from rich.console import Console
 from rich.table import Table
 
+from hanzigen.charsets import CHARSETS_DIR
 from hanzigen.fonts.coverage import CharsetCoverage
 from hanzigen.terminal import console
 
@@ -19,7 +20,7 @@ def print_coverage(
 ) -> None:
     """One row per charset, with the two fonts side by side."""
     table = Table(box=box.ROUNDED)
-    table.add_column("charset", no_wrap=True)
+    table.add_column(f"charset ({CHARSETS_DIR.as_posix()}/)", no_wrap=True)
     for font in ("target", "reference"):
         for column in ("covered", "missing", "%"):
             table.add_column(f"{font}\n{column}", justify="right", no_wrap=True)
@@ -27,7 +28,7 @@ def print_coverage(
     region = None
     for rows in zip(target, reference, strict=True):
         name = rows[0].name
-        first = name.removeprefix("data/charsets/").split("/")[0]
+        first = name.split("/")[0]
         if first != region:
             table.add_section()
             region = first

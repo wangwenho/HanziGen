@@ -1,6 +1,6 @@
 """Add the traced glyphs to a copy of the target font.
 
-Every outline in `glyphs/svg/` is added, whichever charset it was drawn for. The
+Every outline in `vectorize/` is added, whichever charset it was drawn for. The
 target font is never changed, and neither are its glyphs: only characters it
 cannot draw are added. The new font keeps the format of the target: a .ttf gets
 TrueType outlines and an .otf CFF ones.
@@ -42,7 +42,7 @@ from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.paths import RunPaths
 from hanzigen.records import check_glyphs, check_model
-from hanzigen.terminal import say
+from hanzigen.terminal import done, hint, say, warn
 
 MAX_GLYPHS = 65535  # the most glyphs a font can hold
 # Tables with one entry per glyph that are only speed hints, and the signature.
@@ -116,7 +116,7 @@ def package(config: Config) -> None:
             raise ValueError("the target font has no Han characters")
     volumes = _distribute(sorted(new), targets, MAX_GLYPHS - 1)
 
-    output = paths.fonts_dir
+    output = paths.package_dir
     output.mkdir(parents=True, exist_ok=True)
     remove_unfinished(output)
     written, empty = [], []
@@ -133,7 +133,7 @@ def package(config: Config) -> None:
         with written_whole(path) as partial:
             font.save(partial)
         written.append(path)
-        say("package", f"{len(volume.added):,} characters added -> {path}")
+        done("package", path, f"{len(volume.added):,} characters added")
     for license_file in license_files(primary):
         with written_whole(output / license_file.name) as partial:
             shutil.copyfile(license_file, partial)
@@ -143,9 +143,9 @@ def package(config: Config) -> None:
         say("package", f"{skipped:,} outlines skipped: the font has them")
     if empty:
         examples = "".join(chr(c) for c in empty[:10])
-        say("package", f"warning: {len(empty):,} glyphs have no outline ({examples})")
+        warn("package", f"{len(empty):,} glyphs have no outline ({examples})")
     _warn_of_stale(output, written, family)
-    say("package", "check the license of the original font before sharing the new one")
+    hint("package", "check the license of the original font before sharing the new one")
 
 
 def _fill(
@@ -181,22 +181,22 @@ def _warn_of_stale(output: Path, written: list[Path], family: str) -> None:
     )
     if stale:
         names = ", ".join(path.name for path in stale)
-        say("package", f"warning: from an earlier run, not updated: {names}")
+        warn("package", f"from an earlier run, not updated: {names}")
 
 
 def _current_outlines(paths: RunPaths) -> dict[int, Path]:
     """Every outline by its code point. Raises if one of them is not what its
     glyph image would be traced to now."""
-    svgs = {svg.stem: svg for svg in sorted(paths.svg_dir.glob("U+*.svg"))}
+    svgs = {svg.stem: svg for svg in sorted(paths.vectorize_dir.glob("U+*.svg"))}
     if not svgs:
         raise FileNotFoundError(
-            f"no outlines in {paths.svg_dir}. Run generate and vectorize first."
+            f"no outlines in {paths.vectorize_dir}. Run generate and vectorize first."
         )
     check_glyphs(paths)
     # `vectorize` removes it while it traces everything again.
     if not paths.vectorization_record.is_file():
         raise ValueError("vectorize did not finish. Run vectorize again.")
-    pngs = {png.stem: png for png in paths.png_dir.glob("U+*.png")}
+    pngs = {png.stem: png for png in paths.generate_dir.glob("U+*.png")}
     untraced = [
         stem
         for stem, png in pngs.items()
@@ -208,9 +208,9 @@ def _current_outlines(paths: RunPaths) -> dict[int, Path]:
             "vectorize first."
         )
     if alone := svgs.keys() - pngs.keys():
-        say(
+        warn(
             "package",
-            f"note: {len(alone):,} outlines have no glyph image and are added as "
+            f"{len(alone):,} outlines have no glyph image and are added as "
             "they are. Delete their SVGs to leave them out.",
         )
     return {int(stem.removeprefix("U+"), base=16): svg for stem, svg in svgs.items()}

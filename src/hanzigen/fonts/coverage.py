@@ -90,8 +90,8 @@ class Charset:
 
 def _charsets(configured: Sequence[str]) -> list[Charset]:
     """Every built-in folder and list, and the configured lists from elsewhere.
-    A list is named by its path, to be copied into a config; a folder ends in a
-    slash, and is left out if it holds a single list."""
+    A built-in one is named relative to CHARSETS_DIR, and a folder ends in a
+    slash; a folder is left out if it holds a single list."""
     lists: dict[Path, list[int]] = {}
     charsets = []
     for name, files in charset_tree(configured).items():
@@ -103,7 +103,7 @@ def _charsets(configured: Sequence[str]) -> list[Charset]:
             charset = Charset(name, codepoints, 0, f"other/{Path(name).stem}")
         elif files == [CHARSETS_DIR / f"{name}.txt"]:
             depth = name.count("/")
-            charset = Charset(files[0].as_posix(), codepoints, depth, name)
+            charset = Charset(f"{name}.txt", codepoints, depth, name)
         elif len(files) > 1:
             charset = Charset(f"{name}/", codepoints, name.count("/"), None)
         else:
@@ -143,9 +143,10 @@ class FontCoverage:
             for c in self.charsets
         }
 
-    def save_lists(self, directory: Path) -> None:
+    def save_lists(self, directory: Path) -> list[Path]:
         """Write `covered/` and `missing/`, laid out like data/charsets/; lists
-        from elsewhere go into `other/`."""
+        from elsewhere go into `other/`. Returns the files written."""
+        written = []
         for charset in self.charsets:
             if charset.save_as is None:
                 continue  # only single lists have a file
@@ -157,6 +158,8 @@ class FontCoverage:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 text = "".join(f"{chr(c)}\n" for c in codepoints)
                 path.write_text(text, encoding="utf-8")
+                written.append(path)
+        return written
 
 
 @dataclass(frozen=True)
@@ -166,13 +169,30 @@ class CoverageReport:
     trainable: int
     """Number of Han ideographs available for training."""
 
-    def save(self, directory: Path) -> None:
+    def save(self, directory: Path, keep: Sequence[str] = ()) -> None:
+        """Write the report, and delete the lists of an earlier one that are not
+        part of it, except those named in `keep`."""
         directory.mkdir(parents=True, exist_ok=True)
         report: dict[str, object] = {"trainable": self.trainable}
+        current = {Path(path).resolve() for path in keep}
         for label, font in (("target", self.target), ("reference", self.reference)):
-            font.save_lists(directory / label)
+            written = font.save_lists(directory / label)
+            current.update(path.resolve() for path in written)
             report[label] = {"han": font.han, "charsets": font.counts()}
+        for label in ("target", "reference"):
+            _delete_other_lists(directory / label, current)
         write_json(directory / "coverage.json", report)
+
+
+def _delete_other_lists(directory: Path, current: set[Path]) -> None:
+    """Such as the lists of a charset that was renamed, and their folders."""
+    # Deepest first, so a folder is empty by the time it is looked at.
+    for path in sorted(directory.rglob("*"), reverse=True):
+        if path.is_dir():
+            if not any(path.iterdir()):
+                path.rmdir()
+        elif path.suffix == ".txt" and path.resolve() not in current:
+            path.unlink()
 
 
 @dataclass(frozen=True)

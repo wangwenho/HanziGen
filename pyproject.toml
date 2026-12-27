@@ -35,16 +35,18 @@ hanzigen = "hanzigen.cli:main"
 # PyTorch builds: choose one in tool.uv.default-groups.
 [dependency-groups]
 dev = [
+    "prek>=0.6.2",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
     "ty>=1.4.0",
+    "zizmor>=1.30",
 ]
 cpu = ["torch~=2.14.1", "torchvision~=0.29.1"]
 cu126 = ["torch~=2.14.1", "torchvision~=0.29.1"]
 cu130 = ["torch~=2.14.1", "torchvision~=0.29.1"]
 
 [build-system]
-requires = ["uv_build>=0.13.13,<0.14.0"]
+requires = ["uv_build>=0.14.0,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv]
@@ -78,6 +80,7 @@ name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
+# Not ".": the tracking folder mlflow/ would pass for the mlflow package.
 [tool.ruff]
 src = ["src"]
 

@@ -1,7 +1,7 @@
 """Score the model on the validation glyphs, which it did not learn from.
 
-The drawn glyphs go to `outputs/<name>/evaluate/gen/` and the real ones to
-`gt/`. The scores are in `evaluate/metrics.json`: LPIPS, PSNR and SSIM of each
+The drawn glyphs go to `outputs/<name>/evaluate/generated/` and those of the target
+font to `target/`. The scores are in `evaluate/metrics.json`: LPIPS, PSNR and SSIM of each
 glyph and their mean, and the FID of the drawn glyphs against the real ones.
 Running it again redraws them; `run` skips a model that has its scores.
 
@@ -35,7 +35,7 @@ from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.inference.drawer import load_drawer
 from hanzigen.paths import RunPaths
 from hanzigen.records import check_model, model_fingerprints
-from hanzigen.terminal import Bar, say
+from hanzigen.terminal import Bar, done, say, warn
 
 METRICS = ("lpips", "psnr", "ssim")
 
@@ -90,13 +90,13 @@ def evaluate(config: Config) -> None:
         f"{means['ssim']:.4f}  FID {fid_score:.2f}",
     )
     if len(scores) < options.fid_features:
-        say(
+        warn(
             "evaluate",
             f"FID from fewer glyphs than the {options.fid_features} features: "
             "compare it only on the same glyphs",
         )
     write_json(paths.metrics_file, report)
-    say("evaluate", f"done -> {paths.evaluate_dir}")
+    done("evaluate", paths.evaluate_dir)
 
 
 def _score(
@@ -107,15 +107,15 @@ def _score(
     lpips: LearnedPerceptualImagePatchSimilarity,
     fid: FrechetInceptionDistance,
 ) -> tuple[dict[int, dict[str, float]], float]:
-    """Draw every glyph of `dataset` into the `gen` folder, save the real ones in
-    `gt`, and score them: each drawn glyph, and the FID of all."""
+    """Draw every glyph of `dataset` into the `generated` folder, save the real
+    ones in `target`, and score them: each drawn glyph, and the FID of all."""
     loader = DataLoader(
         dataset,
         batch_size=config.evaluate.batch_size,
         num_workers=config.hardware.num_workers,
         collate_fn=default_collate,
     )
-    folders = {kind: paths.evaluate_images(kind) for kind in ("gen", "gt")}
+    folders = {kind: paths.evaluate_images(kind) for kind in ("generated", "target")}
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
     scores: dict[int, dict[str, float]] = {}
@@ -133,7 +133,10 @@ def _score(
             for i, codepoint in enumerate(codepoints):
                 scores[codepoint] = {metric: values[metric][i] for metric in METRICS}
                 name = f"U+{codepoint:04X}.png"
-                for kind, image in (("gen", drawn[i]), ("gt", batch["target"][i])):
+                for kind, image in (
+                    ("generated", drawn[i]),
+                    ("target", batch["target"][i]),
+                ):
                     with written_whole(folders[kind] / name) as partial:
                         to_pil_image((image.cpu() + 1) / 2).save(partial, format="PNG")
             bar.advance(len(codepoints))

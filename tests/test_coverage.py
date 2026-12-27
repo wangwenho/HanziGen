@@ -33,10 +33,12 @@ def test_coverage(fonts: tuple[Path, Path]) -> None:
 
     assert report.trainable == 2
     assert (report.target.han, report.reference.han) == (2, 4)
-    core = "data/charsets/unicode/core2020/all.txt"
+    core = "unicode/core2020/all.txt"
     rows = {c.name: c for c in report.target.charsets}
     # Every list is named by its path; a folder of one list has no row.
-    assert {p.as_posix() for p in CHARSETS_DIR.rglob("*.txt")} <= set(rows)
+    assert {
+        p.relative_to(CHARSETS_DIR).as_posix() for p in CHARSETS_DIR.rglob("*.txt")
+    } <= set(rows)
     assert "jp/jis/" in rows and "jp/joyo/" not in rows
     target_core = rows[core]
     assert target_core.covered == [ONE, SHE]
@@ -84,13 +86,14 @@ def test_analyze_command(
             assert {p.relative_to(folder) for p in folder.rglob("*.txt")} == expected
     saved = json.loads((output / "coverage.json").read_text())
     assert saved["trainable"] == 2
-    assert saved["target"]["charsets"]["data/charsets/jp/jis/l1.txt"]["total"] == 2965
+    assert saved["target"]["charsets"]["jp/jis/l1.txt"]["total"] == 2965
     assert saved["reference"]["han"] == 4
     printed = capsys.readouterr().out
     assert "2 to learn from" in printed
     assert "covered" in printed
     assert "reference" in printed
-    assert "data/charsets/jp/jis/l1.txt" in printed
+    assert "jp/jis/l1.txt" in printed
+    assert "data/charsets/jp" not in printed
 
 
 def test_font_without_chinese_characters(
@@ -190,3 +193,25 @@ def test_your_own_list_is_analyzed_too(
     missing = output / "target" / "missing" / "other" / "mine.txt"
     assert missing.read_text("utf-8") == "二\n"
     assert "mine.txt" in capsys.readouterr().out
+
+
+def test_lists_of_an_earlier_analysis_are_deleted(
+    charsets: None,
+    fonts: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target, reference = fonts
+    monkeypatch.chdir(tmp_path)
+    lists = Path("outputs/demo/analyze/target/missing")
+    renamed, configured = lists / "demo" / "old.txt", lists / "mine" / "keep.txt"
+    for path in (renamed, configured):
+        path.parent.mkdir(parents=True)
+        path.write_text("一\n", encoding="utf-8")
+    flags = [f"--font.target={target.parent}", f"--font.reference={reference.parent}"]
+
+    assert analyze(*flags, "--generate.charsets", str(configured)) == 0
+
+    assert not renamed.parent.exists()
+    assert configured.is_file()
+    assert (lists / "jp" / "joyo" / "all.txt").is_file()

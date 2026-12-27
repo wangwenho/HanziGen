@@ -38,7 +38,7 @@ from hanzigen.records import (
     stage_fields,
     vqvae_fingerprint,
 )
-from hanzigen.terminal import say, track
+from hanzigen.terminal import done, say, track, warn
 from hanzigen.training.callbacks import (
     BestCheckpoint,
     EpochReport,
@@ -122,6 +122,7 @@ def train_ldm(config: Config) -> None:
         score_every=ldm.score_every,
         sample_steps=ldm.sample_steps,
         compile_unet=config.hardware.compile,
+        save_memory=config.hardware.save_memory,
     )
     report = EpochReport("ldm", score_every=ldm.score_every)
     best = _fit(config, ldm, record, stage, module, data, "val/lpips", report)
@@ -139,19 +140,19 @@ def _already_trained(record: dict[str, Any], stage: StagePaths, name: str) -> bo
             path if path == stage.finished else stage.started,
             name,
             stage_fields(record, name),
-            f"Change them back, use another name, or delete {stage.model} and "
-            f"{stage.work} to train again.",
+            f"Change them back, use another name, or delete {stage.folder} to train "
+            "again.",
         )
         if path == stage.finished:
             say(name, f"already trained with these settings -> {stage.model}")
             return True
-        say(name, f"continuing the training in {stage.work}")
+        say(name, f"continuing the training in {stage.folder}")
     return False
 
 
 def _finish(record: dict[str, Any], stage: StagePaths, step: str, best: str) -> None:
     save_record(record, stage.finished)
-    say(step, f"done: {best} -> {stage.model}")
+    done(step, stage.model, best)
 
 
 def _load_data(
@@ -175,9 +176,9 @@ def _load_data(
     clipped, needed = target_renderer.find_clipped(codepoints)
     if clipped:
         examples = "".join(chr(c) for c in clipped[:10])
-        say(
+        warn(
             step,
-            f"warning: {len(clipped)} glyphs do not fit in the image ({examples}). "
+            f"{len(clipped)} glyphs do not fit in the image ({examples}). "
             f"Set data.padding to {needed:.2f} or more.",
         )
 
@@ -210,7 +211,7 @@ def _fit(
         precision=train.precision,
         gradient_clip_val=train.grad_clip,
         logger=logger,
-        default_root_dir=stage.work,
+        default_root_dir=stage.folder,
         num_sanity_val_steps=0,
         enable_model_summary=False,
         enable_progress_bar=False,  # `EpochReport` says how it goes
@@ -224,10 +225,10 @@ def _fit(
                 data.preview(train.batch_size), stage.previews, train.preview_every
             ),
             # Before the one of `last.ckpt`, which so holds the best score so far.
-            BestCheckpoint(metric, stage.work),
+            BestCheckpoint(metric, stage.checkpoints),
             # Keeps one file, `last.ckpt`, with everything needed to resume.
             ModelCheckpoint(
-                dirpath=stage.work,
+                dirpath=stage.checkpoints,
                 filename=stage.checkpoint.stem,
                 enable_version_counter=False,
             ),
@@ -257,7 +258,7 @@ def _export_best(
     """Make the model in `model/` from the weights of `best.ckpt`."""
     unusable = (
         f"{metric} never gave a usable value, or {stage.best} was deleted. Delete "
-        f"{stage.work} to train again."
+        f"{stage.folder} to train again."
     )
     if not stage.best.is_file():
         raise RuntimeError(unusable)
@@ -271,6 +272,9 @@ def _export_best(
         raise RuntimeError(unusable)
     module.load_state_dict(checkpoint["state_dict"])
     module.export(stage.model)
+    # safetensors lets only the owner read what it writes: give the weights the
+    # permissions of the other files.
+    stage.weights.chmod((stage.model / "config.json").stat().st_mode)
     epoch = checkpoint["epoch"] + 1
     name = metric.replace("/", " ")
     return f"best {name} {score:.4f} at epoch {epoch} of {epochs}"
@@ -290,7 +294,7 @@ def _start_logging(
             run_id = None
     logger = MLFlowLogger(
         experiment_name=name,
-        run_name=stage.work.name,
+        run_name=stage.folder.name,
         run_id=run_id,
         tracking_uri=MLFLOW_URI,
         artifact_location=MLFLOW_ARTIFACTS.resolve().as_uri(),

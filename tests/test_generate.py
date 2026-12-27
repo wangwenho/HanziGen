@@ -44,7 +44,7 @@ def trained(
 
 
 def drawn() -> list[str]:
-    return sorted(p.name for p in Path("outputs/demo/glyphs/png").iterdir())
+    return sorted(p.name for p in Path("outputs/demo/generate").glob("*.png"))
 
 
 def test_the_missing_glyphs_are_drawn_once(
@@ -53,13 +53,13 @@ def test_the_missing_glyphs_are_drawn_once(
     assert run("generate", trained) == 0
     assert drawn() == ["U+767E.png"]
     assert "cannot draw (千)" in capsys.readouterr().out
-    before = Path("outputs/demo/glyphs/png/U+767E.png").stat().st_mtime_ns
+    before = Path("outputs/demo/generate/U+767E.png").stat().st_mtime_ns
 
     assert run("generate", trained) == 0
     output = capsys.readouterr().out
     assert "0 to draw, 1 already there" in output
-    assert "delete their PNGs" in output
-    assert Path("outputs/demo/glyphs/png/U+767E.png").stat().st_mtime_ns == before
+    assert "change generate.seed and delete its PNG" in output
+    assert Path("outputs/demo/generate/U+767E.png").stat().st_mtime_ns == before
 
 
 def test_a_charset_given_as_a_flag_replaces_the_one_in_the_file(
@@ -73,7 +73,8 @@ def test_a_charset_given_as_a_flag_replaces_the_one_in_the_file(
 
 
 def test_only_the_model_folder_is_needed(trained: Path) -> None:
-    Path("outputs/demo/train").rename("moved-away")
+    for stage in ("vqvae", "ldm"):
+        Path(f"outputs/demo/{stage}/checkpoints").rename(f"moved-{stage}")
 
     assert run("generate", trained) == 0
 
@@ -98,7 +99,7 @@ def test_changed_settings_are_refused(
 
 def test_drawn_glyphs_are_kept_until_deleted(trained: Path) -> None:
     assert run("generate", trained) == 0
-    png = Path("outputs/demo/glyphs/png/U+767E.png")
+    png = Path("outputs/demo/generate/U+767E.png")
     before = png.read_bytes()
 
     assert run("generate", trained, "--generate.seed", "1") == 0
@@ -112,7 +113,7 @@ def test_drawn_glyphs_are_kept_until_deleted(trained: Path) -> None:
 def test_another_vqvae_is_refused(
     trained: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    latent = Path("outputs/demo/model/vqvae/latent.json")
+    latent = Path("outputs/demo/vqvae/model/latent.json")
     latent.write_text(json.dumps({"shift": 0.5, "scale": 2.0}))
 
     assert run("generate", trained) == 1
@@ -145,7 +146,7 @@ def test_the_validation_glyphs_are_scored(
     assert report["glyphs"] == len(glyphs)
     assert set(report["scores"]) == {"lpips", "psnr", "ssim", "fid"}
     assert report["scores"]["fid"] > 0
-    for folder in ("gen", "gt"):
+    for folder in ("generated", "target"):
         assert len(list((output / folder).iterdir())) == len(glyphs)
     # Each is made once, not once per batch.
     assert FakeLpips.built == FakeFid.built == 1

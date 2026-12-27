@@ -50,6 +50,27 @@ def test_the_vqvae_can_recompute_activations(tiny_models: Path) -> None:
     assert all(p.grad is not None for p in model.encoder.parameters())
 
 
+def test_the_unet_has_the_same_gradients_when_it_saves_memory(
+    tiny_models: Path,
+) -> None:
+    unet = build_unet(latent_channels=2).train()
+    inputs, timesteps = torch.rand(2, 4, 16, 16), torch.tensor([1, 2])
+
+    def gradients() -> list[torch.Tensor]:
+        unet.zero_grad()
+        unet(inputs, timesteps).sample.square().mean().backward()
+        return [p.grad.clone() for p in unet.parameters() if p.grad is not None]
+
+    kept = gradients()
+    save_memory_in_training(unet)
+    recomputed = gradients()
+
+    assert unet.is_gradient_checkpointing
+    assert len(recomputed) == len(kept)
+    for one, other in zip(kept, recomputed, strict=True):
+        torch.testing.assert_close(one, other)
+
+
 def test_latents_are_normalized(tiny_models: Path) -> None:
     model = build_vqvae(0.25).eval()
     batches = [torch.rand(4, 1, 32, 32), torch.rand(2, 1, 32, 32)]

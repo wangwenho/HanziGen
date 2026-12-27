@@ -4,9 +4,9 @@
 
 # 字生字：漢字字型生成與補全系統
 
-![Release](https://img.shields.io/github/v/release/wangwenho/HanziGen?style=for-the-badge&labelColor=c1b8aa&color=edebe5&logo=semver&logoColor=black)
-[![ICCE-Taiwan 2026](https://img.shields.io/static/v1?style=for-the-badge&label=ICCE-Taiwan%202026&message=Published&labelColor=c1b8aa&color=edebe5&logo=ieee&logoColor=black)](https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402)
-![License](https://img.shields.io/github/license/wangwenho/HanziGen?style=for-the-badge&labelColor=c1b8aa&color=edebe5&logo=apache&logoColor=black)
+![Release](https://img.shields.io/github/v/release/wangwenho/HanziGen?style=for-the-badge&labelColor=6A5C4D&color=edebe5)
+[![ICCE-Taiwan 2026](https://img.shields.io/static/v1?style=for-the-badge&label=ICCE-Taiwan%202026&message=Published&labelColor=6A5C4D&color=edebe5)](https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402)
+![License](https://img.shields.io/github/license/wangwenho/HanziGen?style=for-the-badge&labelColor=6A5C4D&color=edebe5)
 
 </div>
 
@@ -14,11 +14,10 @@
 
 > [!IMPORTANT]
 > v2 版本沿用論文方法，但調整了模型大小、超參數、預處理與使用介面，論文中的實驗數據不適用於本版本。如需完整重現論文結果，請使用 [v1.3.0](https://github.com/wangwenho/HanziGen/tree/v1.3.0)。
+>
+> 版本更新內容請參閱 [GitHub Releases](https://github.com/wangwenho/HanziGen/releases) 或[更新日誌](./CHANGELOG.md)。
 
 ![pipeline](./assets/pipeline.svg)
-
-> [!NOTE]
-> 版本更新內容請參閱 [GitHub Releases](https://github.com/wangwenho/HanziGen/releases) 或[更新日誌](./CHANGELOG.md)
 
 ---
 
@@ -74,50 +73,13 @@ $$
 > - 目標字型需自行準備，參考字型會自動下載
 > - 本專案不提供模型權重
 
-| 步驟 | 指令 | 產出 |
-| :-- | :-- | :-- |
-| [1. 建置環境](#1-建置環境) | `uv sync` | 虛擬環境 |
-| [2. 建置專案](#2-建置專案) | `uv run hanzigen init` | 設定檔、參考字型 |
-| [3. 準備字型](#3-準備字型) | 放入字型、修改設定檔 | 指定目標字型 |
-| [4. 分析缺字](#4-分析缺字) | `uv run hanzigen analyze` | 覆蓋率與缺字清單 |
-| [5. 訓練 VQ-VAE](#5-訓練-vq-vae) | `uv run hanzigen train-vqvae` | 第一階段模型 |
-| [6. 訓練 LDM](#6-訓練-ldm) | `uv run hanzigen train-ldm` | 第二階段模型 |
-| [7. 評估模型](#7-評估模型) | `uv run hanzigen evaluate` | 評估指標 |
-| [8. 生成缺字](#8-生成缺字) | `uv run hanzigen generate` | 缺字影像 |
-| [9. 擷取外框](#9-擷取外框) | `uv run hanzigen vectorize` | SVG 外框 |
-| [10. 封裝字型](#10-封裝字型) | `uv run hanzigen package` | 新字型檔 |
-
-> [!TIP]
-> 完成步驟 1 至 3 後，可用下列指令依序執行步驟 5 至 10。已完成的訓練與評估會自動略過，中斷後重新執行即可接續。
-
-```bash
-uv run hanzigen run --config configs/my-project.yaml
-```
-
-<details>
-<summary>輸出結構</summary>
-
-```
-outputs/my-project/
-├── analyze/     覆蓋率與缺字清單
-├── splits/      訓練字與驗證字
-├── train/       檢查點與預覽圖
-├── model/       訓練完成的模型
-├── evaluate/    評估結果
-├── glyphs/      生成的 PNG 與 SVG
-└── fonts/       新字型
-```
-
-</details>
-
----
-
 ### 1. 建置環境
 
-此步驟將下載本專案並安裝相關套件，請先安裝 [uv](https://docs.astral.sh/uv/#installation)，並確認符合以下需求。
+此步驟將下載本專案並安裝相關套件。
 
 > [!IMPORTANT]
 >
+> - **套件管理**：[uv](https://docs.astral.sh/uv/#installation)
 > - **作業系統**：Linux、Windows 或 macOS
 > - **顯示卡**：NVIDIA 顯示卡（建議 8 GB VRAM 以上）或 Apple Silicon
 > - **驅動程式**：NVIDIA 驅動程式 580 以上
@@ -128,7 +90,7 @@ cd HanziGen
 uv sync
 ```
 
-後續指令皆於 `HanziGen/` 資料夾執行，無須啟用虛擬環境。
+後續指令皆於 `HanziGen/` 資料夾執行。
 
 **產出**：`.venv/` 虛擬環境
 
@@ -150,13 +112,14 @@ uv sync
 
 ### 2. 建置專案
 
-此步驟將產生設定檔並下載參考字型 [Jigmo](https://kamichikoichi.github.io/jigmo/)，設定檔名即為專案名稱，輸出位於 `outputs/my-project/`。
+此步驟將產生設定檔並下載參考字型 [Jigmo](https://kamichikoichi.github.io/jigmo/)。
 
 ```bash
 uv run hanzigen init --config configs/my-project.yaml
 ```
 
-設定檔列出所有參數與預設值，說明見各步驟。參數亦可透過指令旗標暫時覆寫，例如 `--ldm.batch-size 8`。完整的指令與參數說明可用 `uv run hanzigen --help` 或 `uv run hanzigen <指令> --help` 查詢。
+> [!TIP]
+> 設定檔名即為專案名稱，輸出位於 `outputs/my-project/`。參數可用指令旗標暫時覆寫，例如 `--ldm.batch-size 8`，完整說明見 `uv run hanzigen <指令> --help`。
 
 **產出**：`configs/my-project.yaml`、`data/fonts/jigmo/`
 
@@ -189,7 +152,7 @@ font:
 ```
 
 > [!CAUTION]
-> 目標字型的授權需允許修改與再發布。僅支援靜態字型，不支援可變字型與字型集（`.ttc`）。
+> 目標字型的授權需允許修改與再發布。僅支援靜態字型，不支援可變字型與字型集（`.ttc`），同一資料夾亦不可混放不同字重。
 
 **產出**：設定完成的 `configs/my-project.yaml`
 
@@ -207,11 +170,14 @@ font:
 
 ### 4. 分析缺字
 
-此步驟將統計目標字型在各字集的收錄與缺字情形，請依結果將欲補齊的字集清單填入 `generate.charsets`（預設為 Unihan Core 2020）。內建字集位於 [`data/charsets/`](./data/charsets/)，自訂清單置於 `data/charsets/custom/`，每行一字。
+此步驟將統計目標字型在各字集的收錄與缺字情形，作為填寫 `generate.charsets` 的依據。
 
 ```bash
 uv run hanzigen analyze --config configs/my-project.yaml
 ```
+
+> [!TIP]
+> `generate.charsets` 預設為 Unihan Core 2020，可填入多份清單。內建字集位於 [`data/charsets/`](./data/charsets/)，自訂清單置於 `data/charsets/custom/`，每行一字。
 
 **產出**：`outputs/my-project/analyze/`
 
@@ -227,21 +193,21 @@ uv run hanzigen analyze --config configs/my-project.yaml
 <details>
 <summary>範例輸出</summary>
 
-表格列出所有內建字集的覆蓋情形（以下僅節錄），`generate.charsets` 該行則是依目前設定計算的待生成字數。
+表格列出所有內建字集的覆蓋情形（以下僅節錄），名稱相對於 `data/charsets/`，填入設定檔時需加上此路徑。`generate.charsets` 該行則是依目前設定計算的待生成字數。
 
 ```
 analyze    851Gkktt_005.ttf: 4,437 Chinese characters, 4,437 to learn from
 analyze    reference Jigmo.ttf, Jigmo2.ttf, Jigmo3.ttf: 102,998 Chinese characters
-╭────────────────────────────────────────┬─────────┬─────────┬────────┬───────────┬───────────┬───────────╮
-│                                        │  target │  target │ target │ reference │ reference │ reference │
-│ charset                                │ covered │ missing │      % │   covered │   missing │         % │
-├────────────────────────────────────────┼─────────┼─────────┼────────┼───────────┼───────────┼───────────┤
-│ data/charsets/tw/moe/l1.txt            │   3,229 │   1,579 │    67% │     4,808 │         0 │      100% │
-│ data/charsets/tw/moe/l2.txt            │     449 │   5,884 │     7% │     6,333 │         0 │      100% │
-│ data/charsets/unicode/core2020/all.txt │   4,429 │  16,291 │    21% │    20,720 │         0 │      100% │
-╰────────────────────────────────────────┴─────────┴─────────┴────────┴───────────┴───────────┴───────────╯
+╭────────────────────────────────┬─────────┬─────────┬────────┬───────────┬───────────┬───────────╮
+│                                │  target │  target │ target │ reference │ reference │ reference │
+│ charset (data/charsets/)       │ covered │ missing │      % │   covered │   missing │         % │
+├────────────────────────────────┼─────────┼─────────┼────────┼───────────┼───────────┼───────────┤
+│ tw/moe/l1.txt                  │   3,229 │   1,579 │    67% │     4,808 │         0 │      100% │
+│ tw/moe/l2.txt                  │     449 │   5,884 │     7% │     6,333 │         0 │      100% │
+│ unicode/core2020/all.txt       │   4,429 │  16,291 │    21% │    20,720 │         0 │      100% │
+╰────────────────────────────────┴─────────┴─────────┴────────┴───────────┴───────────┴───────────╯
 analyze    generate.charsets (data/charsets/unicode/core2020/all.txt): 20,720 characters, 16,291 to draw
-analyze    to draw others, put lists of the table in generate.charsets
+analyze    next: to draw others, put data/charsets/<charset> in generate.charsets
 analyze    done -> outputs/my-project/analyze
 ```
 
@@ -251,19 +217,16 @@ analyze    done -> outputs/my-project/analyze
 
 ### 5. 訓練 VQ-VAE
 
-此步驟將訓練 VQ-VAE，使其能壓縮與還原字形影像。訓練字與驗證字自動分割，字形影像於訓練時即時產生。
+此步驟將訓練 VQ-VAE，使其能壓縮與還原字形影像。訓練字與驗證字自動分割，字形影像於訓練時即時產生。訓練期間可另開終端機執行 `uv run hanzigen ui`，於 <http://127.0.0.1:5000> 檢視損失曲線與預覽圖（步驟 6 亦同）。
 
 ```bash
 uv run hanzigen train-vqvae --config configs/my-project.yaml
 ```
 
-訓練期間可另開終端機執行下列指令，於 <http://127.0.0.1:5000> 檢視損失曲線與預覽圖。
+> [!WARNING]
+> RTX 30 系列以前的顯示卡，請先將 `vqvae.precision` 與 `ldm.precision` 改為 `32-true`。顯示記憶體不足時，可調低 `batch_size`，或開啟 `hardware.save_memory`（僅影響訓練，速度較慢）。
 
-```bash
-uv run hanzigen ui
-```
-
-**產出**：`outputs/my-project/model/vqvae/`
+**產出**：`outputs/my-project/vqvae/`
 
 <details>
 <summary>參數說明</summary>
@@ -286,9 +249,9 @@ uv run hanzigen ui
 <summary>範例輸出</summary>
 
 ```
-vqvae      1/2  loss 1.7028  val 0.0140  1m23s
-vqvae      2/2  loss 0.0106  val 0.0083  1m13s
-vqvae      done: best val loss 0.0083 at epoch 2 of 2 -> outputs/my-project/model/vqvae
+vqvae      1/2  loss 1.6841  val 0.0133  1m20s
+vqvae      2/2  loss 0.0093  val 0.0078  1m13s
+vqvae      done -> outputs/my-project/vqvae/model  (best val loss 0.0078 at epoch 2 of 2)
 ```
 
 </details>
@@ -306,7 +269,7 @@ vqvae      done: best val loss 0.0083 at epoch 2 of 2 -> outputs/my-project/mode
 | `data.split_seed` | `2027` | 資料分割的隨機種子 |
 | `hardware.accelerator` | `auto` | 運算裝置（`auto`、`cuda`、`mps`、`cpu`） |
 | `hardware.devices` | `[0]` | NVIDIA 顯示卡的編號（多張僅用於訓練） |
-| `hardware.save_memory` | `false` | 節省 VRAM 的開關（VQ-VAE 訓練較慢） |
+| `hardware.save_memory` | `false` | 節省訓練 VRAM 的開關（訓練較慢） |
 | `hardware.compile` | `false` | U-Net 編譯加速的開關（需 gcc，不支援原生 Windows） |
 | `hardware.num_workers` | `4` | 影像產生與外框擷取的行程數 |
 
@@ -322,9 +285,10 @@ vqvae      done: best val loss 0.0083 at epoch 2 of 2 -> outputs/my-project/mode
 uv run hanzigen train-ldm --config configs/my-project.yaml
 ```
 
-訓練狀態同樣以 `uv run hanzigen ui` 檢視。
+> [!NOTE]
+> 中斷後重新執行即可接續。訓練設定與先前不同時會停止，不覆蓋已有的結果。
 
-**產出**：`outputs/my-project/model/ldm/`
+**產出**：`outputs/my-project/ldm/`
 
 <details>
 <summary>參數說明</summary>
@@ -352,9 +316,9 @@ uv run hanzigen train-ldm --config configs/my-project.yaml
 <summary>範例輸出</summary>
 
 ```
-ldm        1/2  loss 0.1202  val 0.0634  0m38s
-ldm        2/2  loss 0.0532  val 0.0504  lpips 0.3321  0m35s
-ldm        done: best val lpips 0.3321 at epoch 2 of 2 -> outputs/my-project/model/ldm
+ldm        1/2  loss 0.1220  val 0.0632  0m30s
+ldm        2/2  loss 0.0534  val 0.0498  lpips 0.3236  1m28s
+ldm        done -> outputs/my-project/ldm/model  (best val lpips 0.3236 at epoch 2 of 2)
 ```
 
 </details>
@@ -368,6 +332,9 @@ ldm        done: best val lpips 0.3321 at epoch 2 of 2 -> outputs/my-project/mod
 ```bash
 uv run hanzigen evaluate --config configs/my-project.yaml
 ```
+
+> [!NOTE]
+> 驗證字同時用於挑選最佳模型，分數略偏樂觀。字數少於 `evaluate.fid_features` 時，FID 僅能比較同一批字。
 
 **產出**：`outputs/my-project/evaluate/`
 
@@ -388,7 +355,8 @@ uv run hanzigen evaluate --config configs/my-project.yaml
 
 ```
 evaluate   885 validation glyphs on NVIDIA GeForce RTX 3090
-evaluate   LPIPS 0.3321  PSNR 9.12  SSIM 0.7222  FID 233.16
+evaluate   LPIPS 0.3236  PSNR 9.30  SSIM 0.7299  FID 194.01
+evaluate   warning: FID from fewer glyphs than the 2048 features: compare it only on the same glyphs
 evaluate   done -> outputs/my-project/evaluate
 ```
 
@@ -398,13 +366,16 @@ evaluate   done -> outputs/my-project/evaluate
 
 ### 8. 生成缺字
 
-此步驟將依步驟 4 的 `generate.charsets`，生成目標字型缺少的字。已生成的影像會保留，如需重新生成，請刪除該字的 PNG 後再次執行。
+此步驟將依 `generate.charsets`，生成目標字型缺少的字。
 
 ```bash
 uv run hanzigen generate --config configs/my-project.yaml
 ```
 
-**產出**：`outputs/my-project/glyphs/png/`
+> [!TIP]
+> 已生成的影像會保留。對結果不滿意時，刪除該字的 PNG 後再次執行，即可重新生成。隨機種子相同時結果幾乎不變，請一併更換 `generate.seed`。
+
+**產出**：`outputs/my-project/generate/`
 
 <details>
 <summary>參數說明</summary>
@@ -423,7 +394,8 @@ uv run hanzigen generate --config configs/my-project.yaml
 ```
 generate   76 to draw, 0 already there
 generate   drawing on NVIDIA GeForce RTX 3090
-generate   done -> outputs/my-project/glyphs/png
+generate   done -> outputs/my-project/generate
+generate   next: to redraw a glyph, change generate.seed and delete its PNG in outputs/my-project/generate
 ```
 
 </details>
@@ -438,7 +410,10 @@ generate   done -> outputs/my-project/glyphs/png
 uv run hanzigen vectorize --config configs/my-project.yaml
 ```
 
-**產出**：`outputs/my-project/glyphs/svg/`
+> [!TIP]
+> PNG 可直接用影像軟體修改，再次執行時只重描修改過的字；變更 `vectorize` 參數則全部重描。
+
+**產出**：`outputs/my-project/vectorize/`
 
 <details>
 <summary>參數說明</summary>
@@ -456,7 +431,7 @@ uv run hanzigen vectorize --config configs/my-project.yaml
 
 ```
 vectorize  76 to trace, 0 up to date
-vectorize  done -> outputs/my-project/glyphs/svg
+vectorize  done -> outputs/my-project/vectorize
 ```
 
 </details>
@@ -471,7 +446,10 @@ vectorize  done -> outputs/my-project/glyphs/svg
 uv run hanzigen package --config configs/my-project.yaml
 ```
 
-**產出**：`outputs/my-project/fonts/my-font.ttf`（目標字型為 `.otf` 時是 `my-font.otf`）
+> [!TIP]
+> 封裝完成後，可搭配本專案作者開發的 VS Code 擴充套件 [Arglyph](https://github.com/wangwenho/Arglyph) 檢查新字型，支援瀏覽全部字符、放大檢視外框，以及免安裝預覽文字。分享新字型前，請確認原字型的授權。
+
+**產出**：`outputs/my-project/package/my-font.ttf`（目標字型為 `.otf` 時是 `my-font.otf`）
 
 <details>
 <summary>參數說明</summary>
@@ -487,13 +465,46 @@ uv run hanzigen package --config configs/my-project.yaml
 <summary>範例輸出</summary>
 
 ```
-package    76 characters added -> outputs/my-project/fonts/my-font.ttf
-package    check the license of the original font before sharing the new one
+package    done -> outputs/my-project/package/my-font.ttf  (76 characters added)
+package    next: check the license of the original font before sharing the new one
 ```
 
 </details>
 
-封裝完成後，可搭配本專案作者開發的 VS Code 擴充套件 [Arglyph](https://github.com/wangwenho/Arglyph) 檢查新字型，支援瀏覽全部字符、放大檢視外框，以及免安裝預覽文字。
+---
+
+### 一鍵執行
+
+首次使用建議逐步執行，確認各步驟的結果。熟悉流程後，完成步驟 1 至 4 即可用下列指令依序執行步驟 5 至 10。
+
+```bash
+uv run hanzigen run --config configs/my-project.yaml
+```
+
+> [!NOTE]
+> 已完成的訓練與評估會自動略過，中斷後重新執行即可接續。
+
+**產出**：`outputs/my-project/`
+
+<details>
+<summary>輸出結構</summary>
+
+```
+outputs/my-project/
+├── analyze/          覆蓋率與缺字清單
+├── splits/           訓練字與驗證字
+├── vqvae/            第一階段
+│   ├── model/        生成時使用的模型
+│   ├── checkpoints/  接續訓練用的檢查點
+│   └── previews/     訓練中的預覽圖
+├── ldm/              第二階段，結構同 vqvae/
+├── evaluate/         評估結果
+├── generate/         生成的 PNG
+├── vectorize/        外框 SVG
+└── package/          新字型
+```
+
+</details>
 
 ---
 

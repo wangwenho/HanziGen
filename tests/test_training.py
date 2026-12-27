@@ -19,6 +19,7 @@ from hanzigen.dataset.datamodule import GlyphDataModule
 from hanzigen.dataset.split import load_or_create_splits
 from hanzigen.models.factory import load_vqvae
 from hanzigen.paths import MLFLOW_URI, RunPaths
+from hanzigen.training import ldm as ldm_module
 from hanzigen.training import vqvae as vqvae_module
 from hanzigen.training.grid import CELL, HEADER
 from hanzigen.training.ldm import LDMModule
@@ -79,17 +80,19 @@ def test_both_stages(config: Path) -> None:
     output = Path("outputs/demo")
     assert len((output / "splits" / "val.txt").read_text().split()) == 2
     for stage in ("vqvae", "ldm"):
-        assert (output / "train" / stage / "last.ckpt").is_file()
-        assert (output / "train" / stage / "best.ckpt").is_file()
-        assert (output / "train" / stage / "training.json").is_file()
-        assert (output / "train" / stage / "previews" / "epoch_0001.png").is_file()
-    model = output / "model"
-    assert sorted(p.name for p in model.iterdir()) == ["ldm", "vqvae"]
+        assert (output / stage / "checkpoints" / "last.ckpt").is_file()
+        assert (output / stage / "checkpoints" / "best.ckpt").is_file()
+        assert (output / stage / "checkpoints" / "training.json").is_file()
+        assert (output / stage / "previews" / "epoch_0001.png").is_file()
     for name in ("vqvae", "ldm"):
-        assert (model / name / "config.json").is_file()
-        record = json.loads((model / name / "training.json").read_text())
+        model = output / name / "model"
+        config_file = model / "config.json"
+        weights = model / "diffusion_pytorch_model.safetensors"
+        assert weights.stat().st_mode == config_file.stat().st_mode
+        record = json.loads((model / "training.json").read_text())
         assert name in record and "package" not in record
-    assert json.loads((model / "vqvae" / "latent.json").read_text())["scale"] > 0
+    latent = output / "vqvae" / "model" / "latent.json"
+    assert json.loads(latent.read_text())["scale"] > 0
 
 
 def test_previews_have_labelled_columns_and_a_row_per_glyph(config: Path) -> None:
@@ -98,7 +101,7 @@ def test_previews_have_labelled_columns_and_a_row_per_glyph(config: Path) -> Non
 
     # Two validation glyphs: for the VQ-VAE the target ones, then the reference.
     for stage, columns, rows in (("vqvae", 2, 4), ("ldm", 3, 2)):
-        preview = Path(f"outputs/demo/train/{stage}/previews/epoch_0001.png")
+        preview = Path(f"outputs/demo/{stage}/previews/epoch_0001.png")
         with Image.open(preview) as image:
             assert image.size == (columns * CELL, HEADER + rows * CELL)
 
@@ -109,7 +112,7 @@ def test_each_epoch_and_the_best_one_are_said(
     assert run("train-vqvae", config) == 0
     output = capsys.readouterr().out
     assert "vqvae      1/1  loss" in output
-    assert "done: best val loss" in output
+    assert "done -> outputs/demo/vqvae/model  (best val loss" in output
     assert run("train-ldm", config) == 0
     output = capsys.readouterr().out
     assert "lpips" in output
@@ -136,7 +139,7 @@ def test_ctrl_c_in_a_training_says_so(
         assert run(f"train-{stage}", config) == 130
     finally:
         signal.signal(signal.SIGINT, handler)  # Lightning ignores it from then on
-    assert "Interrupted" in capsys.readouterr().err
+    assert "interrupted" in capsys.readouterr().err
 
 
 def test_samples_show_as_many_glyphs_as_a_batch(
@@ -167,14 +170,16 @@ def test_interrupted_training_continues_by_itself(
     with monkeypatch.context() as patch:
         patch.setattr(VQVAEModule, "on_train_epoch_start", interrupt)
         assert run("train-vqvae", config, "--vqvae.epochs", "2") == 1
-    assert not Path("outputs/demo/model/vqvae/training.json").exists()
+    assert not Path("outputs/demo/vqvae/model/training.json").exists()
 
     assert run("train-vqvae", config, "--vqvae.epochs", "2", "--vqvae.lr", "1") == 1
     assert "vqvae.lr is 1.0" in capsys.readouterr().err
 
     assert run("train-vqvae", config, "--vqvae.epochs", "2") == 0
     assert "continuing" in capsys.readouterr().out
-    checkpoint = torch.load("outputs/demo/train/vqvae/last.ckpt", weights_only=False)
+    checkpoint = torch.load(
+        "outputs/demo/vqvae/checkpoints/last.ckpt", weights_only=False
+    )
     assert checkpoint["epoch"] == 1  # the second epoch, counting from 0
 
 
@@ -182,7 +187,7 @@ def test_a_trained_model_is_skipped_and_never_overwritten(
     config: Path, tiny_models: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run("train-vqvae", config) == 0
-    weights = Path("outputs/demo/model/vqvae/diffusion_pytorch_model.safetensors")
+    weights = Path("outputs/demo/vqvae/model/diffusion_pytorch_model.safetensors")
     before = weights.read_bytes()
 
     assert run("train-vqvae", config, "--hardware.num-workers", "1") == 0
@@ -202,7 +207,7 @@ def test_a_unet_is_not_reused_with_another_vqvae(
 ) -> None:
     assert run("train-vqvae", config) == 0
     assert run("train-ldm", config) == 0
-    latent_file = Path("outputs/demo/model/vqvae/latent.json")
+    latent_file = Path("outputs/demo/vqvae/model/latent.json")
     latent_file.write_text(json.dumps({"shift": 0.5, "scale": 2.0}))
 
     assert run("train-ldm", config) == 1
@@ -219,19 +224,25 @@ def test_a_gpu_that_is_not_there_is_refused(
     assert "there are 1 GPUs" in capsys.readouterr().err
 
 
-def test_stage_one_saves_memory_only_when_asked(
+def test_both_stages_save_memory_only_when_asked(
     config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    asked: list[bool] = []
-    monkeypatch.setattr(
-        vqvae_module, "save_memory_in_training", lambda model: asked.append(True)
-    )
+    asked: list[str] = []
+    for module in (vqvae_module, ldm_module):
+        monkeypatch.setattr(
+            module,
+            "save_memory_in_training",
+            lambda model: asked.append(type(model).__name__),
+        )
 
     assert run("train-vqvae", config) == 0
+    assert run("train-ldm", config) == 0
     assert asked == []
 
-    assert run("train-vqvae", named(config, "other"), "--hardware.save-memory") == 0
-    assert asked == [True]
+    other = named(config, "other")
+    assert run("train-vqvae", other, "--hardware.save-memory") == 0
+    assert run("train-ldm", other, "--hardware.save-memory") == 0
+    assert asked == ["VQModel", "UNet2DModel"]
 
 
 def test_the_unet_is_compiled_by_the_training_itself(
@@ -298,13 +309,13 @@ def test_the_model_is_exported_from_the_best_checkpoint(
     assert run("train-vqvae", config, "--vqvae.epochs", "2") == 0
 
     assert "best val loss 0.0000 at epoch 1 of 2" in capsys.readouterr().out
-    work = Path("outputs/demo/train/vqvae")
+    work = Path("outputs/demo/vqvae/checkpoints")
     best, last = (
         torch.load(work / f"{name}.ckpt", map_location="cpu", weights_only=True)
         for name in ("best", "last")
     )
     assert (best["epoch"], last["epoch"]) == (0, 1)
-    model = load_vqvae(Path("outputs/demo/model/vqvae")).state_dict()
+    model = load_vqvae(Path("outputs/demo/vqvae/model")).state_dict()
     for name, exported in model.items():
         assert torch.equal(exported.cpu(), best["state_dict"][f"model.{name}"])
     assert any(
@@ -315,7 +326,7 @@ def test_the_model_is_exported_from_the_best_checkpoint(
 
 def test_a_deleted_model_is_exported_again(config: Path) -> None:
     assert run("train-vqvae", config, "--vqvae.epochs", "2") == 0
-    model = Path("outputs/demo/model/vqvae")
+    model = Path("outputs/demo/vqvae/model")
     before = load_vqvae(model).state_dict()
     shutil.rmtree(model)
 
@@ -328,8 +339,8 @@ def test_without_the_best_checkpoint_there_is_no_model(
     config: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run("train-vqvae", config) == 0
-    shutil.rmtree("outputs/demo/model/vqvae")
-    Path("outputs/demo/train/vqvae/best.ckpt").unlink()
+    shutil.rmtree("outputs/demo/vqvae/model")
+    Path("outputs/demo/vqvae/checkpoints/best.ckpt").unlink()
 
     assert run("train-vqvae", config) == 1
     assert "train again" in capsys.readouterr().err
@@ -341,7 +352,7 @@ def test_epochs_between_scores_keep_no_best_model(config: Path) -> None:
     assert run("train-ldm", config, "--ldm.epochs", "3", "--ldm.score-every", "2") == 0
 
     best = torch.load(
-        "outputs/demo/train/ldm/best.ckpt", map_location="cpu", weights_only=True
+        "outputs/demo/ldm/checkpoints/best.ckpt", map_location="cpu", weights_only=True
     )
     assert best["epoch"] in (1, 2)  # the second and third epoch are scored
 
@@ -358,7 +369,7 @@ def test_a_replaced_font_file_is_noticed(
 
 def test_a_setting_missing_from_an_old_record_is_not_compared(config: Path) -> None:
     assert run("train-vqvae", config) == 0
-    path = Path("outputs/demo/model/vqvae/training.json")
+    path = Path("outputs/demo/vqvae/model/training.json")
     record = json.loads(path.read_text("utf-8"))
     del record["vqvae"]["precision"], record["font_files"]
     path.write_text(json.dumps(record))
@@ -408,7 +419,7 @@ def test_existing_split_is_kept(tmp_path: Path) -> None:
 def test_the_seed_fixes_the_trained_weights(config: Path) -> None:
     def trained(name: str, seed: str) -> dict[str, torch.Tensor]:
         assert run("train-vqvae", named(config, name), "--vqvae.seed", seed) == 0
-        return load_vqvae(Path("outputs") / name / "model" / "vqvae").state_dict()
+        return load_vqvae(Path("outputs") / name / "vqvae" / "model").state_dict()
 
     def distance(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> float:
         return max((a[key] - b[key]).abs().max().item() for key in a)

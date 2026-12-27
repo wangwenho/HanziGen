@@ -72,15 +72,16 @@ def model_fingerprints(paths: RunPaths) -> dict[str, str]:
 
 def check_glyphs(paths: RunPaths) -> None:
     """Raise unless the glyphs in `glyphs/` were drawn by the model in `model/`."""
-    record = paths.generation_record
+    record = paths.glyph_model_record
     if not record.is_file():
         raise FileNotFoundError(
-            f"no record of the model that drew {paths.glyphs_dir}. Run generate first."
+            f"no record of the model that drew {paths.generate_dir}. Run generate first."
         )
     if read_json(record) != model_fingerprints(paths):
         raise ValueError(
-            f"the glyphs in {paths.glyphs_dir} were drawn by another model than "
-            f"{paths.model_dir}. Delete {paths.glyphs_dir} and draw them again."
+            f"the glyphs in {paths.generate_dir} were drawn by another model than "
+            f"the one in {paths.run_dir}. Delete {paths.generate_dir} and "
+            f"{paths.vectorize_dir}, and draw them again."
         )
 
 
@@ -132,7 +133,7 @@ def check_model(config: Config) -> None:
     vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
     if not (vqvae_stage.finished.is_file() and unet_stage.finished.is_file()):
         raise FileNotFoundError(
-            f"no finished model in {paths.model_dir}. Run train-vqvae and "
+            f"no finished model in {paths.run_dir}. Run train-vqvae and "
             "train-ldm first."
         )
     ensure_reference(config.font.reference)

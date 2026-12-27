@@ -63,7 +63,7 @@ def test_ctrl_c_ends_quietly(
     monkeypatch.setitem(COMMANDS, "ui", app.Command("", interrupted))
 
     assert main(["ui"]) == 130
-    assert "Interrupted" in capsys.readouterr().err
+    assert "interrupted" in capsys.readouterr().err
 
 
 def test_help_lists_every_command(capsys: pytest.CaptureFixture[str]) -> None:
@@ -103,6 +103,7 @@ def test_command_help_lists_flags(capsys: pytest.CaptureFixture[str]) -> None:
     [
         (["nope"], "invalid choice"),
         (["fetch"], "invalid choice"),
+        (["analyse"], "maybe you meant 'analyze'"),
         (["analyze"], "--config is required"),
         (["init"], "--config"),
         (["analyze", "--config", "nope.yaml"], "cannot load nope.yaml"),

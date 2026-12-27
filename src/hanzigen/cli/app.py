@@ -13,12 +13,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
+from typing import NoReturn
 
 import tyro
 import yaml
 
 from hanzigen.cli import commands
 from hanzigen.config import Config, load_config
+from hanzigen.terminal import fail
 
 # The checkout that holds this source file (src/hanzigen/cli/app.py).
 PROJECT_DIR = Path(__file__).resolve().parents[3]
@@ -78,11 +80,19 @@ COMMANDS = {
 }
 
 
+class _Parser(argparse.ArgumentParser):
+    """Its errors look like the rest of the program's."""
+
+    def error(self, message: str) -> NoReturn:
+        fail(message)
+        self.exit(2)
+
+
 def parse_args(argv: Sequence[str] | None = None) -> tuple[str, Config | Path | int]:
     """Return the command and its argument: the config of a step, the file `init`
     writes, or the port of `ui`. Exits with a message if something is invalid."""
     # argparse reads the command and --config; the other flags are left for tyro.
-    parser = argparse.ArgumentParser(prog="hanzigen", allow_abbrev=False)
+    parser = _Parser(prog="hanzigen", allow_abbrev=False, suggest_on_error=True)
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {version('hanzigen')}"
     )
@@ -150,10 +160,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         COMMANDS[name].run(argument)
     except (OSError, ValueError, RuntimeError) as error:
-        print(f"Error: {error}", file=sys.stderr)
+        fail(str(error))
         return 1
     except KeyboardInterrupt:
-        print("Interrupted. The same command continues it.", file=sys.stderr)
+        fail("interrupted: the same command continues it")
         return 130
     return 0
 

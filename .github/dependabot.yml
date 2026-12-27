@@ -1,0 +1,12 @@
+# Updates the versions of the actions that the workflows use.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: quarterly
+    cooldown:
+      default-days: 7
+    groups:
+      actions: # one pull request for all of them
+        patterns: ["*"]

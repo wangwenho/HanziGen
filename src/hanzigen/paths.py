@@ -2,24 +2,24 @@
 
 `<name>` is the name of the config file, without `.yaml`.
 
-    outputs/<name>/
-    ├── analyze/           written by `analyze`: coverage.json and character lists
-    ├── splits/            train.txt, val.txt, split.json
-    ├── model/             everything needed to draw glyphs, one folder per stage
-    │   ├── vqvae/         weights, config.json, latent.json, training.json
-    │   └── ldm/           weights, config.json, training.json
-    ├── glyphs/            png/, svg/, generation.json, vectorization.json
-    ├── fonts/             written by `package`
-    ├── evaluate/          written by `evaluate`: metrics.json, gen/, gt/
-    └── train/             checkpoints of the trainings
-        ├── vqvae/         best.ckpt, last.ckpt, previews/, training.json
-        └── ldm/           best.ckpt, last.ckpt, previews/, training.json
+    outputs/<name>/        a folder per step, named after it
+    ├── analyze/           coverage.json and character lists
+    ├── splits/            train.txt, val.txt, split.json: made by the first training
+    ├── vqvae/             `train-vqvae`
+    │   ├── model/         what drawing reads: weights, config.json, latent.json
+    │   ├── checkpoints/   to continue a training: best.ckpt, last.ckpt
+    │   └── previews/
+    ├── ldm/               `train-ldm`, laid out like vqvae/
+    ├── evaluate/          metrics.json, generated/, target/
+    ├── generate/          U+XXXX.png, model.json
+    ├── vectorize/         U+XXXX.svg, settings.json
+    └── package/           the new font
     mlflow/                experiment tracking of every name: mlflow.db, artifacts/
 
 Files the program writes are JSON; YAML is for the settings you write.
 `config.json` is diffusers' description of the model's shape; `training.json` is
-the settings it was trained with. The one in `train/` is written when a stage
-starts; the copy next to the model is written when it finishes.
+the settings it was trained with. The one in `checkpoints/` is written when a
+stage starts; the one in `model/` when it finishes.
 """
 
 from dataclasses import dataclass
@@ -39,13 +39,24 @@ _RECORD = "training.json"
 class StagePaths:
     """Everything one training stage writes."""
 
-    model: Path
-    work: Path
+    folder: Path
+
+    @property
+    def model(self) -> Path:
+        return self.folder / "model"
+
+    @property
+    def checkpoints(self) -> Path:
+        return self.folder / "checkpoints"
+
+    @property
+    def previews(self) -> Path:
+        return self.folder / "previews"
 
     @property
     def started(self) -> Path:
         """The settings of a training that has started."""
-        return self.work / _RECORD
+        return self.checkpoints / _RECORD
 
     @property
     def finished(self) -> Path:
@@ -64,16 +75,12 @@ class StagePaths:
     @property
     def checkpoint(self) -> Path:
         """The last epoch, which a training continues from."""
-        return self.work / "last.ckpt"
+        return self.checkpoints / "last.ckpt"
 
     @property
     def best(self) -> Path:
         """The best epoch, which the model is exported from."""
-        return self.work / "best.ckpt"
-
-    @property
-    def previews(self) -> Path:
-        return self.work / "previews"
+        return self.checkpoints / "best.ckpt"
 
 
 @dataclass(frozen=True)
@@ -82,56 +89,16 @@ class RunPaths:
     root: Path = OUTPUT_ROOT
 
     @property
-    def _run(self) -> Path:
+    def run_dir(self) -> Path:
         return self.root / self.name
 
     @property
     def analyze_dir(self) -> Path:
-        return self._run / "analyze"
-
-    @property
-    def model_dir(self) -> Path:
-        return self._run / "model"
-
-    @property
-    def glyphs_dir(self) -> Path:
-        return self._run / "glyphs"
-
-    @property
-    def png_dir(self) -> Path:
-        return self.glyphs_dir / "png"
-
-    @property
-    def svg_dir(self) -> Path:
-        return self.glyphs_dir / "svg"
-
-    @property
-    def generation_record(self) -> Path:
-        return self.glyphs_dir / "generation.json"
-
-    @property
-    def vectorization_record(self) -> Path:
-        return self.glyphs_dir / "vectorization.json"
-
-    @property
-    def evaluate_dir(self) -> Path:
-        return self._run / "evaluate"
-
-    @property
-    def metrics_file(self) -> Path:
-        return self.evaluate_dir / "metrics.json"
-
-    def evaluate_images(self, kind: str) -> Path:
-        """The drawn (`gen`) or the real (`gt`) validation glyphs."""
-        return self.evaluate_dir / kind
-
-    @property
-    def fonts_dir(self) -> Path:
-        return self._run / "fonts"
+        return self.run_dir / "analyze"
 
     @property
     def splits_dir(self) -> Path:
-        return self._run / "splits"
+        return self.run_dir / "splits"
 
     @property
     def split_record(self) -> Path:
@@ -141,4 +108,37 @@ class RunPaths:
         return self.splits_dir / f"{split}.txt"
 
     def stage(self, stage: str) -> StagePaths:
-        return StagePaths(self.model_dir / stage, self._run / "train" / stage)
+        return StagePaths(self.run_dir / stage)
+
+    @property
+    def evaluate_dir(self) -> Path:
+        return self.run_dir / "evaluate"
+
+    @property
+    def metrics_file(self) -> Path:
+        return self.evaluate_dir / "metrics.json"
+
+    def evaluate_images(self, kind: str) -> Path:
+        """The `generated` or the `target` validation glyphs."""
+        return self.evaluate_dir / kind
+
+    @property
+    def generate_dir(self) -> Path:
+        return self.run_dir / "generate"
+
+    @property
+    def glyph_model_record(self) -> Path:
+        """Which model drew the glyphs."""
+        return self.generate_dir / "model.json"
+
+    @property
+    def vectorize_dir(self) -> Path:
+        return self.run_dir / "vectorize"
+
+    @property
+    def vectorization_record(self) -> Path:
+        return self.vectorize_dir / "settings.json"
+
+    @property
+    def package_dir(self) -> Path:
+        return self.run_dir / "package"

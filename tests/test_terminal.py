@@ -1,5 +1,7 @@
 """What the program prints without a terminal."""
 
+from pathlib import Path
+
 import pytest
 
 from hanzigen import terminal
@@ -9,6 +11,21 @@ def test_a_line_starts_with_its_step(capsys: pytest.CaptureFixture[str]) -> None
     terminal.say("generate", "done -> [out] :smile:")
 
     assert capsys.readouterr().out == "generate   done -> [out] :smile:\n"
+
+
+def test_each_kind_of_line_has_its_word(capsys: pytest.CaptureFixture[str]) -> None:
+    terminal.warn("package", "stale")
+    terminal.hint("init", "analyze")
+    terminal.done("package", Path("my-font.ttf"), "76 characters added")
+    terminal.fail("cannot load:\n  a reason")
+
+    output = capsys.readouterr()
+    assert output.out == (
+        "package    warning: stale\n"
+        "init       next: analyze\n"
+        "package    done -> my-font.ttf  (76 characters added)\n"
+    )
+    assert output.err == "error      cannot load:\n             a reason\n"
 
 
 def test_short_work_prints_no_progress(capsys: pytest.CaptureFixture[str]) -> None:
@@ -29,4 +46,6 @@ def test_long_work_prints_a_line_now_and_then(
     with terminal.Bar("vqvae", 4000, heartbeat=False) as bar:
         bar.advance(1000)
 
-    assert capsys.readouterr().out == ("generate   25%  1,000/4,000\njigmo      25%\n")
+    assert capsys.readouterr().out == (
+        "generate   25%  1,000/4,000  0:00:00 left\njigmo      25%  0:00:00 left\n"
+    )

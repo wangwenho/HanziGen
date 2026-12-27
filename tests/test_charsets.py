@@ -101,11 +101,11 @@ def test_every_standard_is_a_folder() -> None:
     ],
 )
 def test_lists_to_try_things_with(name: str, characters: int) -> None:
-    assert len(load_charset(CHARSETS_DIR / "demo" / name / "all.txt")) == characters
+    assert len(load_charset(CHARSETS_DIR / "topics" / name / "all.txt")) == characters
 
 
 def test_the_list_that_is_yours_to_edit() -> None:
-    path = CHARSETS_DIR / "custom" / "test" / "all.txt"
+    path = CHARSETS_DIR / "custom" / "example" / "all.txt"
 
     assert load_charset(path) == sorted(map(ord, "南去經三國東來過五湖"))
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hanzigen.config import Config, file_name
-from hanzigen.terminal import say
+from hanzigen.terminal import done, hint, say, warn
 
 if TYPE_CHECKING:
     from hanzigen.fonts.stack import FontStack
@@ -40,9 +40,9 @@ def init(path: Path) -> None:
     say("jigmo", f"ready in {DEFAULT_DIR}")
     analyze = f"uv run hanzigen analyze --config {path}"
     if written:
-        say("init", f"next: set font.target in {path}, then {analyze}")
+        hint("init", f"set font.target in {path}, then {analyze}")
     else:
-        say("init", f"next: {analyze}")
+        hint("init", analyze)
 
 
 def run(config: Config) -> None:
@@ -62,7 +62,7 @@ def run(config: Config) -> None:
     train_ldm(config)
     _evaluate_once(config)
     generate(config)
-    if not any(RunPaths(config.name).png_dir.glob("U+*.png")):
+    if not any(RunPaths(config.name).generate_dir.glob("U+*.png")):
         say("package", "the charsets have nothing to add: no new font needed")
         return
     vectorize(config)
@@ -137,7 +137,7 @@ def _analyze(config: Config, full: bool) -> bool:
     configured = [path.as_posix() for path in config.generate.charsets]
     report = analyze_coverage(target, reference, configured)
     output_dir = RunPaths(config.name).analyze_dir
-    report.save(output_dir)
+    report.save(output_dir, keep=configured)
 
     say(
         "analyze",
@@ -149,7 +149,7 @@ def _analyze(config: Config, full: bool) -> bool:
         f"reference {_names(reference)}: {report.reference.han:,} Chinese characters",
     )
     if not report.trainable:
-        say(
+        warn(
             "analyze",
             "not usable: no Chinese character is in both fonts, so there is "
             "nothing to learn from",
@@ -159,12 +159,15 @@ def _analyze(config: Config, full: bool) -> bool:
         try:
             packageable_fonts(target)
         except ValueError as error:
-            say("analyze", f"warning: {error}")
+            warn("analyze", str(error))
         print_coverage(report.target.charsets, report.reference.charsets)
     _print_generation_plan(config, target, reference)
     if full:
-        say("analyze", "to draw others, put lists of the table in generate.charsets")
-        say("analyze", f"done -> {output_dir}")
+        hint(
+            "analyze",
+            "to draw others, put data/charsets/<charset> in generate.charsets",
+        )
+        done("analyze", output_dir)
     return True
 
 
@@ -200,7 +203,7 @@ def ui(port: int) -> None:
     MLFLOW_DIR.mkdir(exist_ok=True)
     log = MLFLOW_DIR / "ui.log"
     say("ui", "starting ...")
-    command = [sys.executable, "-m", "mlflow", "ui", "--port", str(port)]
+    command = [sys.executable, "-m", "mlflow", "server", "--port", str(port)]
     with log.open("w", encoding="utf-8") as output:
         server = subprocess.Popen(
             [*command, "--backend-store-uri", MLFLOW_URI],
@@ -214,7 +217,7 @@ def ui(port: int) -> None:
         if server.poll() is None:
             say("ui", f"http://127.0.0.1:{port}  (Ctrl+C stops it)")
         server.wait()
-        raise RuntimeError(f"mlflow ui stopped: see {log}")
+        raise RuntimeError(f"the MLflow server stopped: see {log}")
     except KeyboardInterrupt:
         say("ui", "stopped")
     finally:

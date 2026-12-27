@@ -1,8 +1,8 @@
 """Trace the drawn glyphs into SVG outlines (see `outline`).
 
-Every `glyphs/png/U+XXXX.png` becomes `glyphs/svg/U+XXXX.svg`. An SVG is traced
+Every `generate/U+XXXX.png` becomes `vectorize/U+XXXX.svg`. An SVG is traced
 again if it is missing, older than its PNG, or the settings changed.
-`vectorization.json` is there only when every SVG has been traced with the
+`vectorize/settings.json` is there only when every SVG has been traced with the
 settings it holds.
 """
 
@@ -17,15 +17,17 @@ from hanzigen.config import Config, VectorizeConfig
 from hanzigen.files import read_json, remove_unfinished, write_json, written_whole
 from hanzigen.inference.outline import Tracing, to_svg, trace
 from hanzigen.paths import RunPaths
-from hanzigen.terminal import say, track
+from hanzigen.terminal import done, say, track
 
 
 def vectorize(config: Config) -> None:
     paths = RunPaths(config.name)
-    images = sorted(paths.png_dir.glob("U+*.png"))
+    images = sorted(paths.generate_dir.glob("U+*.png"))
     if not images:
-        raise FileNotFoundError(f"no glyphs in {paths.png_dir}. Run generate first.")
-    output = paths.svg_dir
+        raise FileNotFoundError(
+            f"no glyphs in {paths.generate_dir}. Run generate first."
+        )
+    output = paths.vectorize_dir
     output.mkdir(exist_ok=True)
     remove_unfinished(output)
 
@@ -57,7 +59,7 @@ def vectorize(config: Config) -> None:
         traced = map(_trace, images, svgs, repeat(options))
         list(track("vectorize", traced, len(todo), "tracing"))
     write_json(record, settings)
-    say("vectorize", f"done -> {output}")
+    done("vectorize", output)
 
 
 def _trace(image: Path, svg: Path, options: VectorizeConfig) -> None:

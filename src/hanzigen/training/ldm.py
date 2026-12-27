@@ -17,6 +17,7 @@ from hanzigen import metrics
 from hanzigen.dataset.pairs import GlyphBatch
 from hanzigen.models import latent
 from hanzigen.models.diffusion import sample
+from hanzigen.models.factory import save_memory_in_training
 from hanzigen.seeds import SCORE_SEED
 from hanzigen.training.optim import adam_with_cosine_decay
 
@@ -39,6 +40,7 @@ class LDMModule(L.LightningModule):
         score_every: int,
         sample_steps: int,
         compile_unet: bool,
+        save_memory: bool,
     ) -> None:
         super().__init__()
         self.vqvae = vqvae.requires_grad_(False).eval()
@@ -51,14 +53,17 @@ class LDMModule(L.LightningModule):
         self.score_every = score_every
         self.sample_steps = sample_steps
         self.compile_unet = compile_unet
+        self.save_memory = save_memory
         self.lpips = metrics.lpips()
         # Buffers, so a resumed run keeps the values it was started with.
         self.register_buffer("latent_shift", torch.tensor(stats.shift))
         self.register_buffer("latent_scale", torch.tensor(stats.scale))
 
     def setup(self, stage: str) -> None:
-        # Here, not in `__init__`: a compiled module cannot be pickled to the
-        # processes of a training on several GPUs, and each has to compile its own.
+        # Here, not in `__init__`: neither can be pickled to the processes of a
+        # training on several GPUs, so each sets up its own.
+        if self.save_memory:
+            save_memory_in_training(self.unet)
         if self.compile_unet:
             self.unet.compile()  # in place, so the names of the weights stay
 

@@ -20,7 +20,7 @@ wheels/
 /data/*
 !/data/charsets/
 /data/charsets/custom/*
-!/data/charsets/custom/test/
+!/data/charsets/custom/example/
 
 # Your settings; only the template is kept
 /configs/*

@@ -49,14 +49,14 @@ def test_both_stages_train_on_two_processes(
 
     output = Path("outputs/demo")
     for stage in ("vqvae", "ldm"):
-        assert (output / "train" / stage / "last.ckpt").is_file()
-        assert (output / "train" / stage / "best.ckpt").is_file()
-        assert (output / "train" / stage / "previews" / "epoch_0001.png").is_file()
-        assert not list((output / "train" / stage).glob("*.ckpt.part"))
+        assert (output / stage / "checkpoints" / "last.ckpt").is_file()
+        assert (output / stage / "checkpoints" / "best.ckpt").is_file()
+        assert (output / stage / "previews" / "epoch_0001.png").is_file()
+        assert not list((output / stage / "checkpoints").glob("*.ckpt.part"))
     assert isinstance(
-        UNet2DModel.from_pretrained(output / "model" / "ldm"), UNet2DModel
+        UNet2DModel.from_pretrained(output / "ldm" / "model"), UNet2DModel
     )
-    assert load_vqvae(output / "model" / "vqvae") is not None
+    assert load_vqvae(output / "vqvae" / "model") is not None
 
 
 @fork_only
@@ -72,6 +72,6 @@ def test_spawned_processes_train_the_first_stage(config: Path) -> None:  # noqa:
     train(config, "spawn")
 
     output = Path("outputs/demo")
-    assert (output / "train" / "vqvae" / "last.ckpt").is_file()
-    assert (output / "model" / "vqvae" / "latent.json").is_file()
-    assert (output / "model" / "vqvae" / "training.json").is_file()
+    assert (output / "vqvae" / "checkpoints" / "last.ckpt").is_file()
+    assert (output / "vqvae" / "model" / "latent.json").is_file()
+    assert (output / "vqvae" / "model" / "training.json").is_file()

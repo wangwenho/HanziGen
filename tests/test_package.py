@@ -20,7 +20,7 @@ from hanzigen.inference import vectorize
 SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
 <path d="M8,8 L24,8 L24,24 L8,24 Z M12,12 L12,20 L20,20 L20,12 Z"/>
 </svg>"""
-FONT = Path("outputs/demo/fonts/my-font.ttf")
+FONT = Path("outputs/demo/package/my-font.ttf")
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def outlines(trained: Path) -> Path:  # noqa: F811
     """A generated glyph replaced by a known outline: a square with a hole."""
     assert run("generate", trained) == 0
     assert run("vectorize", trained) == 0
-    Path("outputs/demo/glyphs/svg/U+767E.svg").write_text(SVG)
+    Path("outputs/demo/vectorize/U+767E.svg").write_text(SVG)
     return trained
 
 
@@ -36,12 +36,12 @@ def test_every_drawn_glyph_gets_an_outline(trained: Path) -> None:  # noqa: F811
     assert run("generate", trained) == 0
     assert run("vectorize", trained) == 0
 
-    svgs = sorted(p.stem for p in Path("outputs/demo/glyphs/svg").iterdir())
+    svgs = sorted(p.stem for p in Path("outputs/demo/vectorize").glob("*.svg"))
     assert svgs == [name.removesuffix(".png") for name in drawn()]
 
 
 def test_worker_processes_trace_the_same_outlines(trained: Path) -> None:  # noqa: F811
-    svg = Path("outputs/demo/glyphs/svg/U+767E.svg")
+    svg = Path("outputs/demo/vectorize/U+767E.svg")
     assert run("generate", trained) == 0
     assert run("vectorize", trained) == 0
     alone = svg.read_text()
@@ -92,7 +92,7 @@ def test_an_otf_stays_an_otf(outlines: Path, outlines_of_target: str) -> None:
 
 @pytest.mark.parametrize("outlines_of_target", ["otf", "cid"])
 def test_more_fonts_of_an_otf(outlines: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    svg = Path("outputs/demo/glyphs/svg")
+    svg = Path("outputs/demo/vectorize")
     shutil.copy(svg / "U+767E.svg", svg / "U+20000.svg")
     glyphs = TTFont(next(Path().rglob("target*.otf")))["maxp"].numGlyphs
     monkeypatch.setattr(package, "MAX_GLYPHS", glyphs + 1)
@@ -137,7 +137,7 @@ def test_a_font_of_two_volumes_stays_two(outlines: Path) -> None:
 def test_characters_that_do_not_fit_go_into_more_fonts(
     outlines: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    svg = Path("outputs/demo/glyphs/svg")
+    svg = Path("outputs/demo/vectorize")
     shutil.copy(svg / "U+767E.svg", svg / "U+5343.svg")
     shutil.copy(svg / "U+767E.svg", svg / "U+20000.svg")
     glyphs = TTFont(next(Path().rglob("target*.ttf")))["maxp"].numGlyphs
@@ -156,7 +156,7 @@ def test_characters_that_do_not_fit_go_into_more_fonts(
 def test_every_outline_is_packaged_whatever_the_charset(
     outlines: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    svg = Path("outputs/demo/glyphs/svg")
+    svg = Path("outputs/demo/vectorize")
     shutil.copy(svg / "U+767E.svg", svg / "U+4E07.svg")  # drawn for an earlier list
 
     assert run("package", outlines) == 0
@@ -169,8 +169,8 @@ def test_every_outline_is_packaged_whatever_the_charset(
 def test_glyphs_drawn_again_must_be_traced_first(
     outlines: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    png = Path("outputs/demo/glyphs/png/U+767E.png")
-    later = Path("outputs/demo/glyphs/svg/U+767E.svg").stat().st_mtime_ns + 10**9
+    png = Path("outputs/demo/generate/U+767E.png")
+    later = Path("outputs/demo/vectorize/U+767E.svg").stat().st_mtime_ns + 10**9
     os.utime(png, ns=(later, later))
 
     assert run("package", outlines) == 1
@@ -178,7 +178,7 @@ def test_glyphs_drawn_again_must_be_traced_first(
     assert not FONT.exists()
 
     assert run("vectorize", outlines) == 0
-    os.utime(Path("outputs/demo/glyphs/svg/U+767E.svg"), ns=(later, later))
+    os.utime(Path("outputs/demo/vectorize/U+767E.svg"), ns=(later, later))
     assert run("package", outlines) == 0
 
 
@@ -219,7 +219,7 @@ def test_a_reserved_font_name_is_refused(
 
     assert run("package", outlines, "--package.family-name", "My Source Sans") == 1
     assert "Reserved Font Name" in capsys.readouterr().err
-    assert not Path("outputs/demo/fonts").exists()
+    assert not Path("outputs/demo/package").exists()
     assert run("run", outlines, "--package.family-name", "source-han") == 1
 
 
@@ -272,7 +272,7 @@ def test_glyphs_of_another_model_are_not_packaged(
     outlines: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # As after training again under the same name.
-    record = Path("outputs/demo/glyphs/generation.json")
+    record = Path("outputs/demo/generate/model.json")
     record.write_text(
         record.read_text().replace('"unet_sha256": "', '"unet_sha256": "0')
     )

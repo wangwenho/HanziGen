@@ -1,7 +1,8 @@
 """Character lists and code point helpers.
 
 A list is a UTF-8 text file with one character per line. The built-in lists are
-in data/charsets/, one folder per region and standard.
+in data/charsets/: by region and standard, and by topic in `topics/`. The lists
+in `custom/` are the user's own.
 """
 
 import unicodedata
