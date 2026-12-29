@@ -13,7 +13,7 @@
 字生字（HanziGen）是一套基於深度學習的漢字生成系統，整合了字型分析、模型訓練、缺字生成到字型封裝的完整流程，以協助設計師加速字型開發與補全。其核心方法發表於 2026 IEEE ICCE-Taiwan 論文：[HanziGen: Supervised High-Fidelity Chinese Font Generation via Latent Diffusion Models](https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402)。
 
 > [!IMPORTANT]
-> v2 沿用了論文架構，並調整了模型設定與使用介面，詳細變更請參考 [GitHub Releases](https://github.com/wangwenho/HanziGen/releases) 或[更新日誌](./CHANGELOG.md)。若想重現論文結果，請改用 [v1.3.0](https://github.com/wangwenho/HanziGen/tree/v1.3.0)。
+> v2 沿用了論文方法，並調整了模型設定與使用介面，詳細變更請參考 [GitHub Releases](https://github.com/wangwenho/HanziGen/releases) 或[更新日誌](./CHANGELOG.md)。若想重現論文結果，請改用 [v1.3.0](https://github.com/wangwenho/HanziGen/tree/v1.3.0)。
 
 ![pipeline](./assets/pipeline.svg)
 
@@ -21,11 +21,11 @@
 
 ## 🏗️ 方法概述
 
-本專案以潛在擴散模型（Latent Diffusion Model, LDM）生成字形，從**目標字型**（待補字型）學習風格，並以**參考字型**（預設為 Jigmo）提供字形結構，生成風格一致的缺字。
+本專案採用潛在擴散模型（Latent Diffusion Model, LDM）生成字形：從**目標字型**（待補字型）學習風格，並由**參考字型**提供字形結構，藉此生成風格一致的缺字。
 
 ![concept](./assets/concept.svg)
 
-模型由向量量化自編碼器（VQ-VAE）與 U-Net 組成，VQ-VAE 將字形影像壓縮至離散潛在空間，U-Net 於該空間中加入與去除雜訊。
+模型由向量量化自編碼器（VQ-VAE）與 U-Net 組成。VQ-VAE 負責將字形影像壓縮至離散潛在空間，U-Net 則在該空間中學習預測並去除雜訊。
 
 ### 第一階段：訓練 VQ-VAE
 
@@ -37,7 +37,7 @@ $$
 
 ### 第二階段：訓練 LDM
 
-以訓練完成的 VQ-VAE 分別編碼參考字形與目標字形，將參考向量與加入雜訊後的目標向量串接後輸入 U-Net 預測雜訊，訓練目標為最小化預測誤差：
+以訓練完成的 VQ-VAE 分別編碼參考字形與目標字形，將參考向量與加噪後的目標向量串接，輸入 U-Net 預測雜訊並最小化預測誤差：
 
 $$
 \mathcal{L}_{\text{LDM}}=\mathbb{E}_{\mathbf{z}_0,\mathbf{c},\epsilon,t}\left[\|\epsilon-\epsilon_\theta([\mathbf{z}_t \| \mathbf{c}],t)\|_2^2\right].
@@ -45,7 +45,7 @@ $$
 
 ### 推論階段：生成字形
 
-從高斯雜訊出發，以參考字形為條件，透過 DDIM 演算法逐步去除雜訊，再由解碼器還原為目標風格的字形影像。
+從高斯雜訊出發，以參考字形為條件，透過 DDIM 演算法逐步去噪，最後由解碼器還原為目標風格的字形影像。
 
 ![architecture](./assets/architecture.svg)
 
@@ -65,46 +65,48 @@ $$
 
 ## 🚀 使用說明
 
-> [!IMPORTANT]
->
-> - 每套目標字型都需要獨立訓練模型
-> - 目標字型需自行準備，參考字型會自動下載
-> - 本專案不提供模型權重
+本專案不提供預訓練權重，每套目標字型皆須自行準備並訓練專屬模型，參考字型則會自動下載。各步驟的範例輸出僅示意格式，實際數字依字型與設定而異。
 
 ### 1. 建置環境
 
-此步驟將下載本專案並安裝相關套件。
+此步驟將下載本專案並安裝相關套件，請先安裝 [Git](https://git-scm.com/) 與 [uv](https://docs.astral.sh/uv/#installation)。
 
 > [!IMPORTANT]
 >
-> - **套件管理**：[uv](https://docs.astral.sh/uv/#installation)
-> - **作業系統**：Linux、Windows 或 macOS
-> - **顯示卡**：NVIDIA 顯示卡（建議 8 GB VRAM 以上）或 Apple Silicon
-> - **驅動程式**：NVIDIA 驅動程式 580 以上
+> - **作業系統**：Linux、Windows 或 macOS 14 以上（Apple Silicon）
+> - **運算裝置**：NVIDIA 顯示卡（建議 8 GB VRAM 以上）或 Apple Silicon
+> - **驅動程式**：使用預設的 `cu130` 時，NVIDIA 驅動需 580 以上版本
 
 ```bash
 git clone https://github.com/wangwenho/HanziGen.git
 cd HanziGen
+```
+
+RTX 30 系列以上與 Apple Silicon 可直接安裝套件，其他硬體請先依下方說明調整設定。
+
+<details>
+<summary>硬體設定</summary>
+
+請依下表調整兩項設定，第一列即為預設值：
+
+- **`default-groups`**：位於 [`pyproject.toml`](./pyproject.toml)。
+- **訓練精度**：步驟 2 產生的設定檔中，`vqvae.precision` 與 `ldm.precision` 兩項。
+
+| 硬體 | `default-groups` | 訓練精度 |
+| :-- | :-- | :-- |
+| RTX 30 系列以上 | `["dev", "cu130"]` | `bf16-mixed` |
+| RTX 20、GTX 16 系列 | `["dev", "cu130"]` | `32-true` |
+| GTX 900、10 系列、V100 | `["dev", "cu126"]` | `32-true` |
+| Apple Silicon（macOS 14 以上） | `["dev", "cu130"]` | `bf16-mixed` |
+| 僅使用 CPU（訓練極慢） | `["dev", "cpu"]` | `bf16-mixed` |
+
+</details>
+
+```bash
 uv sync
 ```
 
-後續指令皆於 `HanziGen/` 資料夾執行。
-
 **產出**：`.venv/` 虛擬環境
-
-<details>
-<summary>其他硬體</summary>
-
-請依硬體修改 [`pyproject.toml`](./pyproject.toml) 的 `default-groups`，再執行 `uv sync`。
-
-| 硬體 | `default-groups` |
-| :-- | :-- |
-| NVIDIA RTX 20 至 50 系列、GTX 16 系列 | `["dev", "cu130"]`（預設） |
-| NVIDIA GTX 900、10 系列、V100 | `["dev", "cu126"]` |
-| Apple Silicon Mac（macOS 14 以上） | `["dev", "cu130"]`（預設） |
-| 無 NVIDIA 顯示卡（訓練極慢） | `["dev", "cpu"]` |
-
-</details>
 
 ---
 
@@ -117,7 +119,9 @@ uv run hanzigen init --config configs/my-project.yaml
 ```
 
 > [!TIP]
-> 設定檔名即為專案名稱，輸出位於 `outputs/my-project/`。參數可用指令旗標暫時覆寫，例如 `--ldm.batch-size 8`，完整說明見 `uv run hanzigen <指令> --help`。
+> 設定檔名即專案名稱，處理另一套字型時請另建設定檔。
+
+使用 RTX 20、GTX 系列或 V100 者，請依步驟 1 的硬體設定表修改訓練精度。
 
 **產出**：`configs/my-project.yaml`、`data/fonts/jigmo/`
 
@@ -137,12 +141,16 @@ init       next: set font.target in configs/my-project.yaml, then uv run hanzige
 
 ### 3. 準備字型
 
-此步驟將指定目標字型。請建立 `data/fonts/<target-font>/`（`<target-font>` 為自訂名稱），並將待補字型之 `.ttf` 或 `.otf` 字型檔放入其中（多檔案字型請全部放入），再將資料夾路徑填入 `configs/my-project.yaml`，此為唯一必填設定。
+此步驟將指定目標字型。
+
+將待補字型檔放入 `data/fonts/` 下的新資料夾：
 
 ```
 data/fonts/<target-font>/
 └── <target-font>.ttf
 ```
+
+於 `configs/my-project.yaml` 填入該資料夾路徑：
 
 ```yaml
 font:
@@ -150,7 +158,7 @@ font:
 ```
 
 > [!CAUTION]
-> 目標字型的授權需允許修改與再發布。僅支援靜態字型，不支援可變字型與字型集（`.ttc`），同一資料夾亦不可混放不同字重。
+> 資料夾內僅能放置一套字型，格式須為靜態 `.ttf` 或 `.otf`（不支援可變字型）。
 
 **產出**：設定完成的 `configs/my-project.yaml`
 
@@ -175,7 +183,16 @@ uv run hanzigen analyze --config configs/my-project.yaml
 ```
 
 > [!TIP]
-> `generate.charsets` 預設為 Unihan Core 2020，可填入多份清單。內建字集位於 [`data/charsets/`](./data/charsets/)，自訂清單置於 `data/charsets/custom/`，每行一字。
+> 字集越大，生成時間越長，請依分析結果調整 `generate.charsets`。
+
+於 `configs/my-project.yaml` 填入欲補齊的清單：
+
+```yaml
+generate:
+  charsets:
+    - data/charsets/tw/moe/l1.txt
+    - data/charsets/tw/moe/l2.txt
+```
 
 **產出**：`outputs/my-project/analyze/`
 
@@ -215,14 +232,16 @@ analyze    done -> outputs/my-project/analyze
 
 ### 5. 訓練 VQ-VAE
 
-此步驟將訓練 VQ-VAE，使其能壓縮與還原字形影像。訓練字與驗證字自動分割，字形影像於訓練時即時產生。訓練期間可另開終端機執行 `uv run hanzigen ui`，於 <http://127.0.0.1:5000> 檢視損失曲線與預覽圖（步驟 6 亦同）。
+此步驟將訓練 VQ-VAE，使其能壓縮與還原字形影像。訓練期間可另開終端機執行 `uv run hanzigen ui`，於 <http://127.0.0.1:5000> 檢視損失曲線與預覽圖（步驟 6 亦同）。
+
+訓練開始後，`data` 及該階段的訓練參數即固定（`preview_every` 與 `score_batch_size` 除外）。如需修改，請另建設定檔。
 
 ```bash
 uv run hanzigen train-vqvae --config configs/my-project.yaml
 ```
 
-> [!WARNING]
-> RTX 30 系列以前的顯示卡，請先將 `vqvae.precision` 與 `ldm.precision` 改為 `32-true`。顯示記憶體不足時，可調低 `batch_size`，或開啟 `hardware.save_memory`（僅影響訓練，速度較慢）。
+> [!TIP]
+> 顯示記憶體不足時，請開啟 `hardware.save_memory` 或降低 `vqvae.batch_size`。
 
 **產出**：`outputs/my-project/vqvae/`
 
@@ -236,10 +255,10 @@ uv run hanzigen train-vqvae --config configs/my-project.yaml
 | `vqvae.lr` | `0.001` | 起始學習率 |
 | `vqvae.min_lr` | `1.0e-06` | 最終學習率（依 cosine 排程遞減） |
 | `vqvae.grad_clip` | `1.0` | 梯度範數上限（`0` 為不裁剪） |
-| `vqvae.precision` | `bf16-mixed` | 訓練精度（`bf16-mixed`、`16-mixed`、`32-true`，RTX 30 系列以前請用 `32-true`） |
+| `vqvae.precision` | `bf16-mixed` | 訓練精度（`bf16-mixed`、`16-mixed`、`32-true`，RTX 20 系列及更早的顯示卡請用 `32-true`） |
 | `vqvae.seed` | `2027` | 訓練的隨機種子（影響初始權重、資料順序與雜訊） |
 | `vqvae.preview_every` | `10` | 預覽圖的儲存間隔（週期數） |
-| `vqvae.commitment_cost` | `0.25` | commitment loss 的權重（上式的 β） |
+| `vqvae.commitment_cost` | `0.25` | commitment loss 的權重（第一階段公式中的 β） |
 
 </details>
 
@@ -257,7 +276,7 @@ vqvae      done -> outputs/my-project/vqvae/model  (best val loss 0.0078 at epoc
 <details>
 <summary>共用參數</summary>
 
-`data` 與 `hardware` 為訓練及後續步驟共用，其中 `data.image_size` 與 `data.padding` 於訓練後不可修改。
+`data` 與 `hardware` 為訓練及後續步驟共用，其中 `data` 各項於訓練後不可修改。
 
 | 設定 | 預設 | 說明 |
 | :-- | :-- | :-- |
@@ -277,14 +296,14 @@ vqvae      done -> outputs/my-project/vqvae/model  (best val loss 0.0078 at epoc
 
 ### 6. 訓練 LDM
 
-此步驟將訓練字形生成模型，定期計算 LPIPS 並保留最佳版本。
+此步驟將訓練字形生成模型，定期計算 LPIPS 並保留最佳版本的權重。
 
 ```bash
 uv run hanzigen train-ldm --config configs/my-project.yaml
 ```
 
-> [!NOTE]
-> 中斷後重新執行即可接續。訓練設定與先前不同時會停止，不覆蓋已有的結果。
+> [!TIP]
+> 訓練中斷後，重新執行相同指令即可接續。
 
 **產出**：`outputs/my-project/ldm/`
 
@@ -325,14 +344,14 @@ ldm        done -> outputs/my-project/ldm/model  (best val lpips 0.3236 at epoch
 
 ### 7. 評估模型
 
-此步驟將生成未參與訓練的驗證字與相同數量的訓練字，並與原字比對計算 PSNR、SSIM、LPIPS 與 FID，作為模型品質依據。兩組分數差距越大，代表模型對未見過的字表現越差。
+此步驟將生成全部驗證字與相同數量的訓練字，並與原字比對計算 PSNR、SSIM、LPIPS 與 FID，作為模型品質依據。兩組分數差距越大，代表模型對未見過的字表現越差。
 
 ```bash
 uv run hanzigen evaluate --config configs/my-project.yaml
 ```
 
-> [!NOTE]
-> 驗證字同時用於挑選最佳模型，分數略偏樂觀。字數少於 `evaluate.fid_features` 時，FID 僅能比較同一批字。
+> [!TIP]
+> 分數僅供參考，實際效果請比對 `evaluate/val/` 內的生成字與目標字。
 
 **產出**：`outputs/my-project/evaluate/`
 
@@ -372,7 +391,7 @@ uv run hanzigen generate --config configs/my-project.yaml
 ```
 
 > [!TIP]
-> 已生成的影像會保留。對結果不滿意時，刪除該字的 PNG 後再次執行，即可重新生成。隨機種子相同時結果幾乎不變，請一併更換 `generate.seed`。
+> 個別字不理想時，請更換 `generate.seed`、刪除該字的 PNG 後重新執行。
 
 **產出**：`outputs/my-project/generate/`
 
@@ -411,7 +430,7 @@ uv run hanzigen vectorize --config configs/my-project.yaml
 ```
 
 > [!TIP]
-> PNG 可直接用影像軟體修改，再次執行時只重描修改過的字；變更 `vectorize` 參數則全部重描。
+> 個別字可直接修改 PNG，再次執行時只重描修改過的字。
 
 **產出**：`outputs/my-project/vectorize/`
 
@@ -446,10 +465,8 @@ vectorize  done -> outputs/my-project/vectorize
 uv run hanzigen package --config configs/my-project.yaml
 ```
 
-> [!TIP]
-> 封裝完成後，可搭配本專案作者開發的 VS Code 擴充套件 [Arglyph](https://github.com/wangwenho/Arglyph) 檢查新字型，支援瀏覽全部字符、放大檢視外框，以及免安裝預覽文字。分享新字型前，請確認原字型的授權。
->
-> 目標字型原有的字預設保留。開啟 `package.replace_existing` 後，`vectorize/` 內的外框會覆蓋原字，包含先前以 `generate.missing_only: false` 生成者。
+> [!CAUTION]
+> 分享新字型前，請確認原字型授權允許修改與再發布。
 
 **產出**：`outputs/my-project/package/my-font.ttf`（目標字型為 `.otf` 時是 `my-font.otf`）
 
@@ -460,7 +477,7 @@ uv run hanzigen package --config configs/my-project.yaml
 | :-- | :-- | :-- |
 | `package.family_name` | `my-font` | 新字型的名稱與檔名（不可使用原授權的保留名稱） |
 | `package.curve_error_units` | `1.0` | 曲線的最大誤差（字型單位，僅適用 `.ttf`） |
-| `package.replace_existing` | `false` | 以生成的字形覆蓋目標字型原有的字 |
+| `package.replace_existing` | `false` | 以生成的字形覆蓋目標字型原有的字（原字須以 `generate.missing_only: false` 生成） |
 
 </details>
 
@@ -474,18 +491,20 @@ package    next: check the license of the original font before sharing the new o
 
 </details>
 
+封裝完成後，可搭配本專案作者開發的 VS Code 擴充套件 [Arglyph](https://github.com/wangwenho/Arglyph) 檢查新字型，支援瀏覽全部字符、放大檢視外框，以及免安裝預覽文字。
+
 ---
 
 ### 一鍵執行
 
-首次使用建議逐步執行，確認各步驟的結果。熟悉流程後，完成步驟 1 至 4 即可用下列指令依序執行步驟 5 至 10。
+首次使用建議逐步執行，以確認各步驟的結果。熟悉流程後，完成步驟 1 至 4，即可用下列指令依序執行步驟 5 至 10。
 
 ```bash
 uv run hanzigen run --config configs/my-project.yaml
 ```
 
-> [!NOTE]
-> 已完成的訓練與評估會自動略過，中斷後重新執行即可接續。
+> [!TIP]
+> 中斷後重新執行相同指令即可接續，已完成的訓練與評估會自動略過。
 
 **產出**：`outputs/my-project/`
 
@@ -519,37 +538,25 @@ outputs/my-project/
 
 ---
 
-## 📚 參考資料
+## 📚 參考文獻
 
-本專案開發期間參考下列學術論文、網路文章與書目。
+本專案開發期間參考下列學術論文；欲進一步認識字型，可參閱延伸閱讀。
 
 ### 學術論文
 
-- Ronneberger, O. et al. (2015). [U-Net: Convolutional Networks for Biomedical Image Segmentation](https://arxiv.org/abs/1505.04597), _arXiv:1505.04597_.
-- van den Oord, A. et al. (2017). [Neural Discrete Representation Learning](https://arxiv.org/abs/1711.00937), _arXiv:1711.00937_.
-- Ho, J. et al. (2020). [Denoising Diffusion Probabilistic Models](https://arxiv.org/abs/2006.11239), _arXiv:2006.11239_.
-- Song, J. et al. (2020). [Denoising Diffusion Implicit Models](https://arxiv.org/abs/2010.02502), _arXiv:2010.02502_.
-- Rombach, R. et al. (2021). [High-Resolution Image Synthesis with Latent Diffusion Models](https://arxiv.org/abs/2112.10752), _arXiv:2112.10752_.
+- Ronneberger, O. et al. (2015). [U-Net: Convolutional Networks for Biomedical Image Segmentation](https://arxiv.org/abs/1505.04597). _MICCAI 2015_.
+- van den Oord, A. et al. (2017). [Neural Discrete Representation Learning](https://arxiv.org/abs/1711.00937). _NeurIPS 2017_.
+- Ho, J. et al. (2020). [Denoising Diffusion Probabilistic Models](https://arxiv.org/abs/2006.11239). _NeurIPS 2020_.
+- Song, J. et al. (2021). [Denoising Diffusion Implicit Models](https://arxiv.org/abs/2010.02502). _ICLR 2021_.
+- Rombach, R. et al. (2022). [High-Resolution Image Synthesis with Latent Diffusion Models](https://arxiv.org/abs/2112.10752). _CVPR 2022_.
 
-### 網路文章
+### 延伸閱讀
 
-- 蘇煒翔（2014）。[關於「南去經三國，東來過五湖」](https://blog.justfont.com/2014/12/jfbook-example/)。justfont Blog。
-- 蘇煒翔（2015）。[字型下載之前，先看看字型是怎麼製作的](https://blog.justfont.com/2015/07/check-this-out-b4-downloading-fonts/)。justfont Blog。
-- Ruby（2018）。[字型版權通識課：保護方式與產業現況](https://blog.justfont.com/2018/10/copyright-course-1/)。justfont Blog。
-- 蘇煒翔（2019）。[有種志業，叫做字型設計](https://blog.justfont.com/2019/01/typedesigners-talk/)。justfont Blog。
-- 姜呈穎（2023）。[下載字型前先看｜為什麼會缺字？](https://blog.justfont.com/2023/06/charactersets)。justfont Blog。
-
-### 相關書目
-
-- Graphic 社編輯部、卵形｜葉忠宜（統籌．設計）（2016–2020）。Typography 字誌 系列（Issue 01–06）。臉譜出版。
-- 柯志杰、蘇煒翔（2019）。字型散步 Next：從台灣日常出發，無所不在的中文字型學。臉譜出版。
-
-### 線上資源
-
-- [justfont](https://justfont.com/)：台灣的字型設計與教育推廣品牌。
-- [Google Fonts](https://fonts.google.com/)：Google 提供的免費字型資源庫。
-- [BabelMap Online](https://www.babelstone.co.uk/Unicode/babelmap.html)：線上 Unicode 字元編碼查詢工具。
-- [Unicode 區段](https://zh.wikipedia.org/wiki/Unicode區段)：維基百科上關於 Unicode 區段的介紹。
+- 蘇煒翔（2014）。[關於「南去經三國，東來過五湖」](https://blog.justfont.com/2014/12/jfbook-example/)。justfont blog。
+- 蘇煒翔（2015）。[字型下載之前，先看看字型是怎麼製作的](https://blog.justfont.com/2015/07/check-this-out-b4-downloading-fonts/)。justfont blog。
+- Ruby（2018）。[字型版權通識課：保護方式與產業現況](https://blog.justfont.com/2018/10/copyright-course-1/)。justfont blog。
+- 蘇煒翔（2019）。[有種志業，叫做字型設計](https://blog.justfont.com/2019/01/typedesigners-talk/)。justfont blog。
+- 姜呈穎（2023）。[下載字型前先看｜為什麼會缺字？](https://blog.justfont.com/2023/06/charactersets)。justfont blog。
 
 ---
 
@@ -563,15 +570,13 @@ outputs/my-project/
 - [851ゴチカクット](https://pm85122.onamae.jp/851Gkktt.html)：目標字型範例一。
 - [851テガキカクット](https://pm85122.onamae.jp/851H_kktt.html)：目標字型範例二。
 - [851チカラヅヨク](https://pm85122.onamae.jp/851ch-dz.html)：目標字型範例三。
+- [justfont](https://justfont.com/)：台灣的字型設計與教育推廣品牌。
+- [Google Fonts](https://fonts.google.com/)：Google 提供的免費字型資源庫。
 
 ### 字集資源
 
-- [jf7000 當務字集](https://justfont.com/jf7000)：jf7000 字集。
-- [Unihan 字集](https://www.unicode.org/charts/unihan.html)：Unihan 字集。
-
-### 開發工具
-
-- [uv](https://docs.astral.sh/uv/)、[PyTorch](https://pytorch.org/)、[Lightning](https://lightning.ai/)、[diffusers](https://huggingface.co/docs/diffusers)、[MLflow](https://mlflow.org/)、[fontTools](https://github.com/fonttools/fonttools)
+- [jf7000 當務字集](https://justfont.com/jf7000)：justfont 整理的繁體中文常用字集。
+- [Unihan 字集](https://www.unicode.org/charts/unihan.html)：Unicode 收錄的漢字資料。
 
 ---
 
