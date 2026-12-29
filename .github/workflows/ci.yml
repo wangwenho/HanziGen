@@ -33,11 +33,16 @@ jobs:
       # The git hooks of prek.toml: lint, format, types and file checks.
       - run: uv run prek run --all-files --show-diff-on-failure
 
+  # The names are what the ruleset of `main` can require: rename them there too.
   test:
+    name: test (${{ matrix.name }})
     strategy:
       fail-fast: false # a failure on one system says nothing about the others
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - { name: linux, os: ubuntu-latest }
+          - { name: windows, os: windows-latest }
+          - { name: macos, os: macos-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
