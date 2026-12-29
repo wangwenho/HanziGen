@@ -3,7 +3,7 @@ font:
   reference: data/fonts/jigmo
 
 data:
-  img_size: 512
+  image_size: 512
   padding: 0.1
   split_ratios: [0.8, 0.2]
   split_seed: 2027
@@ -38,7 +38,7 @@ ldm:
   score_every: 10
   score_batch_size: 16
   sample_steps: 50
-  timesteps: 1000
+  train_timesteps: 1000
   beta_start: 0.00085
   beta_end: 0.012
 
@@ -51,6 +51,7 @@ evaluate:
 generate:
   charsets:
     - data/charsets/unicode/core2020/all.txt
+  missing_only: true
   batch_size: 16
   sample_steps: 50
   seed: 2027
@@ -62,4 +63,5 @@ vectorize:
 
 package:
   family_name: my-font
+  replace_existing: false
   curve_error_units: 1.0

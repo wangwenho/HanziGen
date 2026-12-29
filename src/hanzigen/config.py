@@ -77,7 +77,7 @@ class FontConfig(Section):
 class DataConfig(Section):
     """The glyph images."""
 
-    img_size: PositiveInt = 512
+    image_size: PositiveInt = 512
     """Width and height of the glyph images in pixels, a multiple of 64."""
     padding: NonNegativeFloat = 0.10
     """Margin around the em box, as a fraction of its size."""
@@ -86,13 +86,13 @@ class DataConfig(Section):
     split_seed: int = 2027
     """Seed that decides which characters are for training and validation."""
 
-    @field_validator("img_size")
+    @field_validator("image_size")
     @classmethod
     def _the_models_can_halve_it(cls, value: int) -> int:
         step = size_step()
         if value % step:
             raise ValueError(
-                f"img_size must be a multiple of {step}, which the models halve "
+                f"image_size must be a multiple of {step}, which the models halve "
                 f"it by, got {value}"
             )
         return value
@@ -106,14 +106,14 @@ class DataConfig(Section):
 
 
 class HardwareConfig(Section):
-    """Devices and speed; none of these changes the result."""
+    """Devices and speed; a training may continue with other ones."""
 
     accelerator: Literal["auto", "cuda", "mps", "cpu"] = "auto"
     """What to run on; auto takes an NVIDIA GPU, else an Apple GPU, else the CPU."""
     devices: Annotated[list[NonNegativeInt], Field(min_length=1)] = [0]
     """NVIDIA GPUs to use, from 0: training uses all, other steps the first."""
     save_memory: bool = False
-    """Use less GPU memory in training, at the cost of speed."""
+    """Use less GPU memory in training (gradient checkpointing), but slower."""
     compile: bool = False
     """Compile the U-Net of stage 2 to train faster; needs a C compiler."""
     num_workers: NonNegativeInt = 4
@@ -167,7 +167,7 @@ class VQVAEConfig(TrainConfig):
 
 
 class LDMConfig(TrainConfig):
-    """Stage 2, the U-Net: learns to draw glyphs in the style of the font."""
+    """Stage 2, the latent diffusion U-Net: draws glyphs in the font's style."""
 
     batch_size: PositiveInt = 16
     """Glyphs per training step, across all GPUs."""
@@ -181,7 +181,7 @@ class LDMConfig(TrainConfig):
     """Glyphs drawn at once when scoring."""
     sample_steps: PositiveInt = 50
     """DDIM steps of the previews and the score."""
-    timesteps: PositiveInt = 1000
+    train_timesteps: PositiveInt = 1000
     """Steps of the diffusion noising process."""
     beta_start: PositiveFloat = 0.00085
     """Noise added at the first step of the sigmoid schedule."""
@@ -196,7 +196,7 @@ class LDMConfig(TrainConfig):
 
 
 class EvaluateConfig(Section):
-    """Scoring the model on the validation glyphs."""
+    """Scoring the model on validation glyphs and as many training glyphs."""
 
     batch_size: PositiveInt = 16
     """Glyphs drawn at once."""
@@ -215,6 +215,8 @@ class GenerateConfig(Section):
         CHARSETS_DIR / "unicode" / "core2020" / "all.txt"
     ]
     """Characters wanted: .txt lists, one character per line, as in data/charsets/."""
+    missing_only: bool = True
+    """Draw only what the target font lacks; off draws all of the charsets."""
     batch_size: PositiveInt = 16
     """Glyphs drawn at once."""
     sample_steps: PositiveInt = 50
@@ -246,6 +248,8 @@ class PackageConfig(Section):
 
     family_name: FileName = "my-font"
     """Family name and file name of the new font."""
+    replace_existing: bool = False
+    """Replace the glyphs the font has with those of their outlines."""
     curve_error_units: PositiveFloat = 1.0
     """Largest error of the curves of a .ttf, in font units; .otf needs none."""
 
@@ -283,10 +287,10 @@ class Config(Section):
     def _steps_fit_the_noising_process(self) -> Self:
         for name in ("ldm", "evaluate", "generate"):
             steps = getattr(self, name).sample_steps
-            if steps > self.ldm.timesteps:
+            if steps > self.ldm.train_timesteps:
                 raise ValueError(
                     f"{name}.sample_steps is {steps}, more than the "
-                    f"{self.ldm.timesteps} ldm.timesteps"
+                    f"{self.ldm.train_timesteps} ldm.train_timesteps"
                 )
         return self
 

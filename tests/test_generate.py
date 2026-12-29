@@ -6,10 +6,8 @@ from typing import cast
 
 import pytest
 import torch
-import yaml
-from conftest import MakeFont
 from fakes import FakeFid, FakeLpips
-from test_training import CHARACTERS, config, run  # noqa: F401  (fixture)
+from helpers import CHARACTERS, drawn, run
 from torchmetrics.functional.image import (
     peak_signal_noise_ratio,
     structural_similarity_index_measure,
@@ -18,33 +16,6 @@ from torchmetrics.image import LearnedPerceptualImagePatchSimilarity
 
 from hanzigen import metrics
 from hanzigen.inference import evaluate
-
-MISSING = "百千"  # the reference font below has the first one only
-
-
-@pytest.fixture
-def trained(
-    config: Path,  # noqa: F811
-    make_font: MakeFont,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Path:
-    glyphs = dict.fromkeys(
-        [*CHARACTERS, ord(MISSING[0])], (100, 0, 900, 800)
-    )  # before training: a font replaced afterwards is refused
-    make_font(glyphs, name="reference")
-    Path("chars.txt").write_text(
-        "".join(f"{chr(c)}\n" for c in CHARACTERS) + "百\n千\n", encoding="utf-8"
-    )
-    settings = yaml.safe_load(config.read_text())
-    settings["generate"] = {"charsets": ["chars.txt"], "sample_steps": 2}
-    config.write_text(yaml.safe_dump(settings))
-    assert run("train-vqvae", config) == 0
-    assert run("train-ldm", config) == 0
-    return config
-
-
-def drawn() -> list[str]:
-    return sorted(p.name for p in Path("outputs/demo/generate").glob("*.png"))
 
 
 def test_the_missing_glyphs_are_drawn_once(
@@ -70,6 +41,18 @@ def test_a_charset_given_as_a_flag_replaces_the_one_in_the_file(
     assert run("generate", trained, "--generate.charsets", "other.txt") == 0
 
     assert drawn() == ["U+767E.png"]
+
+
+def test_without_missing_only_every_character_is_drawn(
+    trained: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    flag = "--generate.no-missing-only"
+    assert run("analyze", trained, flag) == 0
+    assert "12 characters, 11 to draw" in capsys.readouterr().out
+
+    assert run("generate", trained, flag) == 0
+
+    assert drawn() == sorted(f"U+{c:04X}.png" for c in [*CHARACTERS, ord("百")])
 
 
 def test_only_the_model_folder_is_needed(trained: Path) -> None:
@@ -121,7 +104,7 @@ def test_another_vqvae_is_refused(
 
 
 def test_generating_needs_a_trained_model(
-    config: Path,  # noqa: F811
+    config: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert run("generate", config) == 1
@@ -138,16 +121,25 @@ def test_the_validation_glyphs_are_scored(
     monkeypatch.setattr(metrics, "FrechetInceptionDistance", FakeFid)
 
     assert run("evaluate", trained, "--evaluate.sample-steps", "2") == 0
-    assert "fewer glyphs than the 2048 features" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "fewer glyphs than the 2048 features" in printed
 
     output = Path("outputs/demo/evaluate")
     report = json.loads((output / "metrics.json").read_text())
-    glyphs = Path("outputs/demo/splits/val.txt").read_text("utf-8").split()
-    assert report["glyphs"] == len(glyphs)
-    assert set(report["scores"]) == {"lpips", "psnr", "ssim", "fid"}
-    assert report["scores"]["fid"] > 0
-    for folder in ("generated", "target"):
-        assert len(list((output / folder).iterdir())) == len(glyphs)
+    splits = {
+        name: Path(f"outputs/demo/splits/{name}.txt").read_text("utf-8").split()
+        for name in ("val", "train")
+    }
+    for split, characters in splits.items():
+        assert report[split]["glyphs"] == len(splits["val"])
+        assert set(report[split]["scores"]) == {"lpips", "psnr", "ssim", "fid"}
+        assert report[split]["scores"]["fid"] > 0
+        scored = {f"U+{ord(c):04X}" for c in characters}
+        assert set(report[split]["per_glyph"]) <= scored
+        for folder in ("generated", "target"):
+            images = {p.stem for p in (output / split / folder).iterdir()}
+            assert images == set(report[split]["per_glyph"])
+    assert "val    LPIPS" in printed and "train  LPIPS" in printed
     # Each is made once, not once per batch.
     assert FakeLpips.built == FakeFid.built == 1
 

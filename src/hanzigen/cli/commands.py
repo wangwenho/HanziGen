@@ -183,9 +183,11 @@ def _print_generation_plan(
     from hanzigen.fonts.coverage import plan_generation
 
     charsets = config.generate.charsets
-    plan = plan_generation(load_charset(*charsets), target, reference)
+    plan = plan_generation(
+        load_charset(*charsets), target, reference, config.generate.missing_only
+    )
     lists = charsets[0] if len(charsets) == 1 else f"{len(charsets)} lists"
-    unknown = plan.missing - plan.drawable
+    unknown = plan.asked - plan.drawable
     say(
         "analyze",
         f"generate.charsets ({lists}): {plan.wanted:,} characters, "

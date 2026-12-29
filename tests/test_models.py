@@ -110,11 +110,11 @@ def test_a_broken_architecture_file_is_named(tiny_models: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("img_size", "fits"), [(320, True), (288, False), (100, False)]
+    ("image_size", "fits"), [(320, True), (288, False), (100, False)]
 )
-def test_the_image_size_has_to_fit_the_models(img_size: int, fits: bool) -> None:
+def test_the_image_size_has_to_fit_the_models(image_size: int, fits: bool) -> None:
     if fits:
-        assert DataConfig(img_size=img_size).img_size == img_size
+        assert DataConfig(image_size=image_size).image_size == image_size
     else:
         with pytest.raises(ValueError, match="multiple of 64"):
-            DataConfig(img_size=img_size)
+            DataConfig(image_size=image_size)

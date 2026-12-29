@@ -14,7 +14,7 @@ PADDING = 0.25
 
 
 def renderer(make_font: MakeFont, glyphs) -> GlyphRenderer:
-    return GlyphRenderer(FontStack(make_font(glyphs)), img_size=SIZE, padding=PADDING)
+    return GlyphRenderer(FontStack(make_font(glyphs)), image_size=SIZE, padding=PADDING)
 
 
 def ink_box(image: np.ndarray) -> tuple[int, int, int, int]:

@@ -43,7 +43,7 @@ COMMANDS = {
     "analyze": Command(
         "Find the characters the font is missing",
         commands.analyze,
-        reads="font, generate.charsets",
+        reads="font, generate.charsets, generate.missing_only",
     ),
     "train-vqvae": Command(
         "Train the VQ-VAE (stage 1)",
@@ -56,12 +56,12 @@ COMMANDS = {
         reads="font, data, hardware, ldm",
     ),
     "evaluate": Command(
-        "Score the model on the validation glyphs",
+        "Score the model on validation and training glyphs",
         commands.evaluate,
         reads="font, data, hardware, ldm, evaluate",
     ),
     "generate": Command(
-        "Generate the missing glyphs",
+        "Generate the glyphs of the charsets",
         commands.generate,
         reads="font, data, hardware, ldm, generate",
     ),
@@ -73,7 +73,7 @@ COMMANDS = {
     "package": Command(
         "Merge the new glyphs into the target font",
         commands.package,
-        reads="font, data, package",
+        reads="font, data, ldm, package",
     ),
     "run": Command("Run every step in order", commands.run, reads="everything"),
     "ui": Command("Open the training curves in a browser", commands.ui),

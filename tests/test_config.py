@@ -128,12 +128,12 @@ def test_minimal_yaml_uses_defaults(tmp_path: Path) -> None:
 
     assert config.font.target == Path("data/fonts/my-font")
     assert config.generate.charsets == [Path("data/charsets/unicode/core2020/all.txt")]
-    assert config.data.img_size == 512
+    assert config.data.image_size == 512
     assert config.ldm.batch_size == 16
     assert config.generate.batch_size == 16
     assert config.hardware.num_workers == 4
     assert config.hardware.compile is False  # a compiler is not there everywhere
-    assert config.hardware.save_memory is False  # and stage 1 keeps its activations
+    assert config.hardware.save_memory is False  # both stages keep their activations
 
 
 @pytest.mark.parametrize("setting", ["target", "reference"])
@@ -203,7 +203,7 @@ def test_charsets_are_lists_of_your_choice(tmp_path: Path) -> None:
         (MINIMAL + "vectorize:\n  num_workers: 2\n", "vectorize.num_workers"),
         (MINIMAL + "vectorize:\n  corner_angle: 30\n", "vectorize.corner_angle"),
         (MINIMAL + "ldm:\n  beta_start: 0.02\n", "beta_start"),
-        (MINIMAL + "ldm:\n  timesteps: 20\n", "ldm.sample_steps"),
+        (MINIMAL + "ldm:\n  train_timesteps: 20\n", "ldm.sample_steps"),
         (MINIMAL + "ldm:\n  min_lr: 0\n", "ldm.min_lr"),
         (MINIMAL + "vqvae:\n  grad_clip: -1\n", "vqvae.grad_clip"),
     ],

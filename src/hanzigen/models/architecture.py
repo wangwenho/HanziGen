@@ -22,7 +22,7 @@ def read_architecture(kind: str) -> dict[str, Any]:
 
 
 def size_step() -> int:
-    """`data.img_size` has to be a multiple of this: the VQ-VAE halves the image
+    """`data.image_size` has to be a multiple of this: the VQ-VAE halves the image
     once between each two of its blocks, and the U-Net halves the latent again."""
     return math.prod(
         2 ** (len(read_architecture(kind)["down_block_types"]) - 1)

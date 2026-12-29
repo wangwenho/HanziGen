@@ -18,7 +18,7 @@ from hanzigen.paths import RunPaths, StagePaths
 SHARED = (
     "font.target",
     "font.reference",
-    "data.img_size",
+    "data.image_size",
     "data.padding",
     "data.split_ratios",
     "data.split_seed",
@@ -29,10 +29,10 @@ FREE = ("preview_every", "score_batch_size")
 TRAINED_WITH = (
     "font.target",
     "font.reference",
-    "data.img_size",
+    "data.image_size",
     "data.padding",
     "font_files",
-    "ldm.timesteps",
+    "ldm.train_timesteps",
     "ldm.beta_start",
     "ldm.beta_end",
 )
@@ -71,7 +71,7 @@ def model_fingerprints(paths: RunPaths) -> dict[str, str]:
 
 
 def check_glyphs(paths: RunPaths) -> None:
-    """Raise unless the glyphs in `glyphs/` were drawn by the model in `model/`."""
+    """Raise unless the glyphs in `generate/` were drawn by the current models."""
     record = paths.glyph_model_record
     if not record.is_file():
         raise FileNotFoundError(
@@ -127,8 +127,8 @@ def check_record(
 
 
 def check_model(config: Config) -> None:
-    """Raise unless `model/` is complete and was trained with these fonts and
-    rendering settings."""
+    """Raise unless `vqvae/model/` and `ldm/model/` are complete and were
+    trained with these fonts and rendering settings."""
     paths = RunPaths(config.name)
     vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
     if not (vqvae_stage.finished.is_file() and unet_stage.finished.is_file()):

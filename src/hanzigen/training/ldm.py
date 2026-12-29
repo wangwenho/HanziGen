@@ -99,11 +99,7 @@ class LDMModule(L.LightningModule):
         predicted = self.unet(torch.cat([noisy, reference], dim=1), timesteps).sample
         loss = mse_loss(predicted, noise)
         self.log(
-            f"{stage}/loss",
-            loss,
-            batch_size=len(target),
-            prog_bar=True,
-            sync_dist=stage == "val",
+            f"{stage}/loss", loss, batch_size=len(target), sync_dist=stage == "val"
         )
         return loss
 

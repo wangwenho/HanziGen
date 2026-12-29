@@ -1,4 +1,4 @@
-"""Draw the glyphs the target font is missing.
+"""Draw the glyphs the target font is missing, or all of the charsets.
 
 Only the `model/` folders of the two stages are read. Glyphs are saved as
 `outputs/<name>/generate/U+XXXX.png`; existing files are kept, so deleting one
@@ -29,7 +29,7 @@ from hanzigen.terminal import Bar, done, hint, say, warn
 
 
 def generate(config: Config) -> None:
-    """Draw what is missing from the charsets and not drawn yet."""
+    """Draw what the charsets ask for and is not drawn yet."""
     check_model(config)
     paths = RunPaths(config.name)
 
@@ -52,7 +52,7 @@ def generate(config: Config) -> None:
     if todo:
         say("generate", f"drawing on {hardware.describe(config.hardware)}")
         draw = load_drawer(config, config.generate.sample_steps, config.generate.seed)
-        renderer = GlyphRenderer(reference, config.data.img_size, config.data.padding)
+        renderer = GlyphRenderer(reference, config.data.image_size, config.data.padding)
         size = config.generate.batch_size
         with Bar("generate", len(todo), "drawing") as bar:
             for start in range(0, len(todo), size):
@@ -77,9 +77,11 @@ def _glyphs_to_draw(
     config: Config, target: FontStack, reference: FontStack
 ) -> tuple[list[int], dict[int, int]]:
     """The code points to draw, and which code point of the reference font shows
-    each: the characters of `generate.charsets` that the target lacks."""
+    each: the characters of `generate.charsets` that the target lacks, or all of
+    them without `generate.missing_only`."""
     charset = load_charset(*config.generate.charsets)
-    wanted = [c for c in charset if target.glyph(c) is None]
+    missing_only = config.generate.missing_only
+    wanted = [c for c in charset if not missing_only or target.glyph(c) is None]
     sources = {}
     for codepoint in wanted:
         source = reference_codepoint(reference, codepoint)

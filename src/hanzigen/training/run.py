@@ -110,7 +110,7 @@ def train_ldm(config: Config) -> None:
     module = LDMModule(
         vqvae,
         build_unet(vqvae.config["latent_channels"]),
-        build_scheduler(ldm.timesteps, ldm.beta_start, ldm.beta_end),
+        build_scheduler(ldm.train_timesteps, ldm.beta_start, ldm.beta_end),
         LatentStats.load(vqvae_stage.latent),
         # Every validation glyph, rendered again at each score.
         eval_batches=DataLoader(
@@ -171,8 +171,8 @@ def _load_data(
         f"train on, {len(val_set):,} to validate",
     )
 
-    target_renderer = GlyphRenderer(target, data.img_size, data.padding)
-    reference_renderer = GlyphRenderer(reference, data.img_size, data.padding)
+    target_renderer = GlyphRenderer(target, data.image_size, data.padding)
+    reference_renderer = GlyphRenderer(reference, data.image_size, data.padding)
     clipped, needed = target_renderer.find_clipped(codepoints)
     if clipped:
         examples = "".join(chr(c) for c in clipped[:10])

@@ -48,10 +48,7 @@ class VQVAEModule(L.LightningModule):
         reconstruction = mse_loss(output.sample, images)
         loss = reconstruction + output.commit_loss
         size, across = len(images), stage == "val"
-        self.log(
-            f"{stage}/loss", loss, prog_bar=True, batch_size=size, sync_dist=across
-        )
-        # The progress bar has room for the total only; its parts go to the curves.
+        self.log(f"{stage}/loss", loss, batch_size=size, sync_dist=across)
         self.log_dict(
             {
                 f"{stage}/reconstruction": reconstruction,

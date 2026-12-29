@@ -10,7 +10,7 @@
     │   ├── checkpoints/   to continue a training: best.ckpt, last.ckpt
     │   └── previews/
     ├── ldm/               `train-ldm`, laid out like vqvae/
-    ├── evaluate/          metrics.json, generated/, target/
+    ├── evaluate/          metrics.json, val/ and train/ with generated/, target/
     ├── generate/          U+XXXX.png, model.json
     ├── vectorize/         U+XXXX.svg, settings.json
     └── package/           the new font
@@ -118,9 +118,9 @@ class RunPaths:
     def metrics_file(self) -> Path:
         return self.evaluate_dir / "metrics.json"
 
-    def evaluate_images(self, kind: str) -> Path:
-        """The `generated` or the `target` validation glyphs."""
-        return self.evaluate_dir / kind
+    def evaluate_images(self, split: str, kind: str) -> Path:
+        """The `generated` or the `target` glyphs of `val` or `train`."""
+        return self.evaluate_dir / split / kind
 
     @property
     def generate_dir(self) -> Path:

@@ -7,12 +7,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
+from fakes import FakeFid, FakeLpips
 from fontTools.cffLib import FDArrayIndex, FDSelect, FontDict
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTFont, newTable
+from helpers import CHARACTERS, MISSING, run
 
+from hanzigen import metrics
 from hanzigen.cli import app
 from hanzigen.models import architecture
 
@@ -152,6 +157,56 @@ def volumes_of_target() -> int:
 
 
 @pytest.fixture
+def vertical_of_target() -> bool:
+    """Override with True to test a target font with vertical metrics."""
+    return False
+
+
+@pytest.fixture
+def shared_of_target() -> bool:
+    """Override with True: two characters of the target then use one glyph."""
+    return False
+
+
+def add_vertical_metrics(path: Path) -> None:
+    """Every glyph is 1000 units high, with its origin at the ascender."""
+    font = TTFont(path)
+    vhea: Any = newTable("vhea")
+    vhea.tableVersion = 0x00011000
+    vhea.ascent, vhea.descent, vhea.lineGap = 500, -500, 0
+    vhea.caretSlopeRise, vhea.caretSlopeRun, vhea.caretOffset = 0, 1, 0
+    vhea.reserved1 = vhea.reserved2 = vhea.reserved3 = vhea.reserved4 = 0
+    vhea.metricDataFormat = 0
+    vhea.advanceHeightMax = vhea.numberOfVMetrics = 0
+    vhea.minTopSideBearing = vhea.minBottomSideBearing = vhea.yMaxExtent = 0
+    glyphs = font.getGlyphSet()
+    vmtx: Any = newTable("vmtx")
+    vmtx.metrics = {}
+    for name in font.getGlyphOrder():
+        pen = BoundsPen(glyphs)
+        glyphs[name].draw(pen)
+        top = ASCENDER - int(pen.bounds[3]) if pen.bounds else 0
+        vmtx.metrics[name] = (UNITS_PER_EM, top)
+    font["vhea"], font["vmtx"] = vhea, vmtx
+    if "CFF " in font:
+        vorg: Any = newTable("VORG")
+        vorg.majorVersion, vorg.minorVersion = 1, 0
+        vorg.defaultVertOriginY = ASCENDER
+        vorg.VOriginRecords = {}
+        font["VORG"] = vorg
+    font.save(path)
+
+
+def share_a_glyph(path: Path, codepoint: int, other: int) -> None:
+    """Make `codepoint` use the glyph of `other`."""
+    font = TTFont(path)
+    name = (font.getBestCmap() or {})[other]
+    for table in font["cmap"].tables:
+        table.cmap[codepoint] = name
+    font.save(path)
+
+
+@pytest.fixture
 def make_font(tmp_path: Path) -> MakeFont:
     """Build a font mapping code points to rectangles (None for an empty glyph):
     a TTF, an OTF, or a CID-keyed OTF. It is the file returned, in a folder named
@@ -192,3 +247,65 @@ def make_font(tmp_path: Path) -> MakeFont:
         return path
 
     return make
+
+
+@pytest.fixture
+def config(
+    make_font: MakeFont,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    charsets: None,
+    tiny_models: Path,
+    outlines_of_target: str,
+    volumes_of_target: int,
+    vertical_of_target: bool,
+    shared_of_target: bool,
+) -> Path:
+    """A config of tiny models and fonts, in the folder the test works in."""
+    glyphs = {c: (100 + 20 * i, 0, 900, 800) for i, c in enumerate(CHARACTERS)}
+    first = dict(list(glyphs.items())[: 6 if volumes_of_target == 2 else None])
+    target = make_font(first, name="target", kind=outlines_of_target)
+    if volumes_of_target == 2:
+        rest = {c: box for c, box in glyphs.items() if c not in first}
+        make_font(rest, name="target-2", folder="target")
+    if vertical_of_target:
+        add_vertical_metrics(target)
+    if shared_of_target:
+        share_a_glyph(target, CHARACTERS[1], CHARACTERS[0])
+    stage = {"batch_size": 4, "epochs": 1, "precision": "32-true"}
+    settings = {
+        "font": {
+            "target": str(target.parent),
+            "reference": str(make_font(glyphs, name="reference").parent),
+        },
+        "data": {"image_size": 32},
+        "hardware": {"num_workers": 0, "compile": False},  # no compiling in tests
+        "vqvae": stage,
+        "ldm": {"sample_steps": 2, **stage},
+    }
+    path = tmp_path / "demo.yaml"
+    path.write_text(yaml.safe_dump(settings))
+    monkeypatch.chdir(tmp_path)
+    # The real metrics download pretrained networks.
+    monkeypatch.setattr(metrics, "LearnedPerceptualImagePatchSimilarity", FakeLpips)
+    monkeypatch.setattr(metrics, "FrechetInceptionDistance", FakeFid)
+    return path
+
+
+@pytest.fixture
+def trained(config: Path, make_font: MakeFont) -> Path:
+    """`config` with both stages trained, asked for 一 to 十, 百 and 千."""
+    glyphs = dict.fromkeys(
+        [*CHARACTERS, ord(MISSING[0])], (100, 0, 900, 800)
+    )  # before training: a font replaced afterwards is refused
+    make_font(glyphs, name="reference")
+    Path("chars.txt").write_text(
+        "".join(f"{chr(c)}\n" for c in [*CHARACTERS, *map(ord, MISSING)]),
+        encoding="utf-8",
+    )
+    settings = yaml.safe_load(config.read_text())
+    settings["generate"] = {"charsets": ["chars.txt"], "sample_steps": 2}
+    config.write_text(yaml.safe_dump(settings))
+    assert run("train-vqvae", config) == 0
+    assert run("train-ldm", config) == 0
+    return config

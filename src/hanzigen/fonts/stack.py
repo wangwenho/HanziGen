@@ -57,6 +57,8 @@ class Glyph:
     advance: int
     bounds: tuple[float, float, float, float]
     metrics: Metrics
+    path: Path
+    """The file it is in."""
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,7 @@ class _Face:
     glyph_set: Any
     hmtx: Any
     metrics: Metrics
+    path: Path
 
     @classmethod
     def open(cls, path: Path) -> _Face:
@@ -76,6 +79,7 @@ class _Face:
             glyph_set=font.getGlyphSet(),
             hmtx=font["hmtx"],
             metrics=_read_metrics(font),
+            path=path,
         )
 
 
@@ -134,6 +138,7 @@ class FontStack:
                 advance=face.hmtx[name][0],
                 bounds=pen.bounds,
                 metrics=face.metrics,
+                path=face.path,
             )
         return None
 

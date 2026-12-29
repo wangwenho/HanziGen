@@ -10,12 +10,10 @@
 
 </div>
 
-字生字（HanziGen）以深度學習為漢字字型補齊缺字，涵蓋字型分析、模型訓練、缺字生成至字型封裝的完整流程，協助設計師加速字型開發。本專案亦為論文 [HanziGen: Supervised High-Fidelity Chinese Font Generation via Latent Diffusion Models](https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402)（2026 IEEE ICCE-Taiwan）的官方實作。
+字生字（HanziGen）是一套基於深度學習的漢字生成系統，整合了字型分析、模型訓練、缺字生成到字型封裝的完整流程，以協助設計師加速字型開發與補全。其核心方法發表於 2026 IEEE ICCE-Taiwan 論文：[HanziGen: Supervised High-Fidelity Chinese Font Generation via Latent Diffusion Models](https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402)。
 
 > [!IMPORTANT]
-> v2 版本沿用論文方法，但調整了模型大小、超參數、預處理與使用介面，論文中的實驗數據不適用於本版本。如需完整重現論文結果，請使用 [v1.3.0](https://github.com/wangwenho/HanziGen/tree/v1.3.0)。
->
-> 版本更新內容請參閱 [GitHub Releases](https://github.com/wangwenho/HanziGen/releases) 或[更新日誌](./CHANGELOG.md)。
+> v2 沿用了論文架構，並調整了模型設定與使用介面，詳細變更請參考 [GitHub Releases](https://github.com/wangwenho/HanziGen/releases) 或[更新日誌](./CHANGELOG.md)。若想重現論文結果，請改用 [v1.3.0](https://github.com/wangwenho/HanziGen/tree/v1.3.0)。
 
 ![pipeline](./assets/pipeline.svg)
 
@@ -259,11 +257,11 @@ vqvae      done -> outputs/my-project/vqvae/model  (best val loss 0.0078 at epoc
 <details>
 <summary>共用參數</summary>
 
-`data` 與 `hardware` 為訓練及後續步驟共用，其中 `data.img_size` 與 `data.padding` 於訓練後不可修改。
+`data` 與 `hardware` 為訓練及後續步驟共用，其中 `data.image_size` 與 `data.padding` 於訓練後不可修改。
 
 | 設定 | 預設 | 說明 |
 | :-- | :-- | :-- |
-| `data.img_size` | `512` | 字形影像的邊長（像素，須為 64 的倍數） |
+| `data.image_size` | `512` | 字形影像的邊長（像素，須為 64 的倍數） |
 | `data.padding` | `0.1` | 字形四周的留白比例（出現超出畫布警告時調高） |
 | `data.split_ratios` | `[0.8, 0.2]` | 訓練字與驗證字的比例 |
 | `data.split_seed` | `2027` | 資料分割的隨機種子 |
@@ -306,7 +304,7 @@ uv run hanzigen train-ldm --config configs/my-project.yaml
 | `ldm.score_every` | `10` | LPIPS 的計算間隔（週期數） |
 | `ldm.score_batch_size` | `16` | 計算 LPIPS 時每次生成的字數 |
 | `ldm.sample_steps` | `50` | 預覽圖與 LPIPS 的 DDIM 步數 |
-| `ldm.timesteps` | `1000` | 擴散過程的總步數 |
+| `ldm.train_timesteps` | `1000` | 擴散過程的總步數 |
 | `ldm.beta_start` | `0.00085` | 雜訊排程的起始值（sigmoid） |
 | `ldm.beta_end` | `0.012` | 雜訊排程的結束值 |
 
@@ -327,7 +325,7 @@ ldm        done -> outputs/my-project/ldm/model  (best val lpips 0.3236 at epoch
 
 ### 7. 評估模型
 
-此步驟將生成未參與訓練的驗證字，並與原字比對計算 PSNR、SSIM、LPIPS 與 FID，作為模型品質依據。
+此步驟將生成未參與訓練的驗證字與相同數量的訓練字，並與原字比對計算 PSNR、SSIM、LPIPS 與 FID，作為模型品質依據。兩組分數差距越大，代表模型對未見過的字表現越差。
 
 ```bash
 uv run hanzigen evaluate --config configs/my-project.yaml
@@ -354,9 +352,10 @@ uv run hanzigen evaluate --config configs/my-project.yaml
 <summary>範例輸出</summary>
 
 ```
-evaluate   885 validation glyphs on NVIDIA GeForce RTX 3090
-evaluate   LPIPS 0.3236  PSNR 9.30  SSIM 0.7299  FID 194.01
-evaluate   warning: FID from fewer glyphs than the 2048 features: compare it only on the same glyphs
+evaluate   887 validation and 887 training glyphs on NVIDIA GeForce RTX 3090
+evaluate   val    LPIPS 0.0912  PSNR 15.34  SSIM 0.8910  FID 5.16
+evaluate   train  LPIPS 0.0198  PSNR 24.61  SSIM 0.9635  FID 1.36
+evaluate   warning: FID from fewer glyphs than the 2048 features: compare it only on the same number of glyphs
 evaluate   done -> outputs/my-project/evaluate
 ```
 
@@ -385,6 +384,7 @@ uv run hanzigen generate --config configs/my-project.yaml
 | `generate.batch_size` | `16` | 每次生成的字數 |
 | `generate.sample_steps` | `50` | 生成時的 DDIM 步數 |
 | `generate.seed` | `2027` | 生成雜訊的隨機種子 |
+| `generate.missing_only` | `true` | 只生成缺字（`false` 時生成字集內所有字） |
 
 </details>
 
@@ -448,6 +448,8 @@ uv run hanzigen package --config configs/my-project.yaml
 
 > [!TIP]
 > 封裝完成後，可搭配本專案作者開發的 VS Code 擴充套件 [Arglyph](https://github.com/wangwenho/Arglyph) 檢查新字型，支援瀏覽全部字符、放大檢視外框，以及免安裝預覽文字。分享新字型前，請確認原字型的授權。
+>
+> 目標字型原有的字預設保留。開啟 `package.replace_existing` 後，`vectorize/` 內的外框會覆蓋原字，包含先前以 `generate.missing_only: false` 生成者。
 
 **產出**：`outputs/my-project/package/my-font.ttf`（目標字型為 `.otf` 時是 `my-font.otf`）
 
@@ -458,6 +460,7 @@ uv run hanzigen package --config configs/my-project.yaml
 | :-- | :-- | :-- |
 | `package.family_name` | `my-font` | 新字型的名稱與檔名（不可使用原授權的保留名稱） |
 | `package.curve_error_units` | `1.0` | 曲線的最大誤差（字型單位，僅適用 `.ttf`） |
+| `package.replace_existing` | `false` | 以生成的字形覆蓋目標字型原有的字 |
 
 </details>
 

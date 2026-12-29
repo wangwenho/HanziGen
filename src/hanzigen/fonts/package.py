@@ -1,9 +1,14 @@
 """Add the traced glyphs to a copy of the target font.
 
-Every outline in `vectorize/` is added, whichever charset it was drawn for. The
-target font is never changed, and neither are its glyphs: only characters it
-cannot draw are added. The new font keeps the format of the target: a .ttf gets
-TrueType outlines and an .otf CFF ones.
+Every outline in `vectorize/` is used, whichever charset it was drawn for. The
+target font is never changed. In the copy, characters it cannot draw are added;
+those it has keep their glyphs, unless `package.replace_existing` is set. The new
+font keeps the format of the target: a .ttf gets TrueType outlines and an .otf
+CFF ones.
+
+A replaced glyph keeps its widths, and its original stays if the outline is
+empty. A glyph only one character uses is drawn over, which takes no room; a
+shared one is left to the others, and the character gets a new glyph.
 
 A target of several volumes stays one of as many, each copied; a new character
 joins the volume that has most Chinese characters of its plane. What does not
@@ -16,7 +21,9 @@ import shutil
 import statistics
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +75,16 @@ def packageable_fonts(fonts: FontStack) -> list[Path]:
     return fonts.paths
 
 
+class _Outcome:
+    """What became of the outlines that could not all be used."""
+
+    def __init__(self) -> None:
+        self.empty: list[int] = []
+        """Added, but with nothing in them."""
+        self.kept: list[int] = []
+        """Not replaced: the outline is empty."""
+
+
 @dataclass
 class _Volume:
     """One file of the new font: a copy of a file of the target."""
@@ -79,6 +96,8 @@ class _Volume:
     """Its Chinese characters, counted by plane."""
     mapped: frozenset[int]
     added: list[int] = field(default_factory=list)
+    replaced: list[int] = field(default_factory=list)
+    """Characters it has, which get the glyph of their outline."""
     emptied: bool = False
     """Whether it starts with no glyph of its source."""
 
@@ -106,7 +125,9 @@ def package(config: Config) -> None:
     for source in sources:
         check_family_name(source, family)
 
-    new = [c for c in outlines if fonts.glyph(c) is None]
+    found = {c: fonts.glyph(c) for c in outlines}
+    new = [c for c, glyph in found.items() if glyph is None]
+    present = {c: glyph.path for c, glyph in found.items() if glyph is not None}
     # The file with the most characters of the Basic Multilingual Plane comes
     # first: it gets the plain name, and is the model for any further one.
     targets = sorted(map(_survey, sources), key=lambda v: -v.han[0])
@@ -114,38 +135,80 @@ def package(config: Config) -> None:
     with TTFont(primary) as font:
         if _read_metrics(font) is None:
             raise ValueError("the target font has no Han characters")
+    full: list[int] = []
+    if config.package.replace_existing:
+        for volume in targets:
+            own = sorted(c for c, path in present.items() if path == volume.source)
+            full += _plan_replacements(volume, own)
     volumes = _distribute(sorted(new), targets, MAX_GLYPHS - 1)
 
     output = paths.package_dir
     output.mkdir(parents=True, exist_ok=True)
     remove_unfinished(output)
-    written, empty = [], []
+    written, outcome = [], _Outcome()
     for index, volume in enumerate(volumes, start=1):
         font = TTFont(volume.source)
         suffix = ".otf" if "CFF " in font else ".ttf"
         if volume.emptied:
             _keep_only_notdef(font)
-        if volume.added:
-            empty += _fill(font, volume, primary, outlines, config)
+        if volume.added or volume.replaced:
+            _fill(font, volume, primary, outlines, config, outcome)
         _rename(font, family, index)
         number = "" if index == 1 else f"-{index}"
         path = output / f"{family}{number}{suffix}"
-        with written_whole(path) as partial:
-            font.save(partial)
+        with written_whole(path) as unfinished:
+            font.save(unfinished)
         written.append(path)
-        done("package", path, f"{len(volume.added):,} characters added")
+        detail = f"{len(volume.added):,} characters added"
+        if config.package.replace_existing:
+            replaced = set(volume.replaced) - set(outcome.kept)
+            detail += f", {len(replaced):,} replaced"
+        done("package", path, detail)
     for license_file in license_files(primary):
-        with written_whole(output / license_file.name) as partial:
-            shutil.copyfile(license_file, partial)
+        with written_whole(output / license_file.name) as unfinished:
+            shutil.copyfile(license_file, unfinished)
 
-    if len(outlines) > len(new):
-        skipped = len(outlines) - len(new)
-        say("package", f"{skipped:,} outlines skipped: the font has them")
-    if empty:
-        examples = "".join(chr(c) for c in empty[:10])
-        warn("package", f"{len(empty):,} glyphs have no outline ({examples})")
+    if present and not config.package.replace_existing:
+        say(
+            "package",
+            f"{len(present):,} outlines skipped: the font has these characters "
+            "(package.replace_existing replaces them)",
+        )
+    for codepoints, what in (
+        (outcome.empty, "glyphs have no outline"),
+        (outcome.kept, "glyphs kept as they were: their outline is empty"),
+        (full, "glyphs kept as they were: no room for a glyph of their own"),
+    ):
+        if codepoints:
+            examples = "".join(chr(c) for c in codepoints[:10])
+            warn("package", f"{len(codepoints):,} {what} ({examples})")
     _warn_of_stale(output, written, family)
     hint("package", "check the license of the original font before sharing the new one")
+
+
+def _plan_replacements(volume: _Volume, codepoints: list[int]) -> list[int]:
+    """Give `volume` the characters of its own to replace, and set room aside for
+    those that need a new glyph. Returns those there is no room for."""
+    with TTFont(volume.source) as font:
+        shared = _shared(font, codepoints)
+    fits = set(sorted(shared)[: max(volume.room, 0)])
+    volume.room -= len(fits)
+    volume.replaced = [c for c in codepoints if c not in shared or c in fits]
+    return sorted(shared - fits)
+
+
+def _shared(font: TTFont, codepoints: list[int]) -> set[int]:
+    """The characters whose glyph something else uses too, so that drawing over
+    it would change more than the character."""
+    cmap = font.getBestCmap() or {}
+    users = Counter(cmap.values())
+    parts = {".notdef"}
+    if "glyf" in font:
+        glyf: Any = font["glyf"]
+        for name in font.getGlyphOrder():
+            if glyf[name].isComposite():
+                parts.update(glyf[name].getComponentNames(glyf))
+    return {c for c in codepoints if users[cmap[c]] > 1 or cmap[c] in parts}
 
 
 def _fill(
@@ -154,22 +217,24 @@ def _fill(
     primary: Path,
     outlines: dict[int, Path],
     config: Config,
-) -> list[int]:
-    """Add the glyphs of `volume` to its copy. Returns those with no outline."""
+    outcome: _Outcome,
+) -> None:
+    """Add and replace the glyphs of `volume` in its copy."""
     # A file without Chinese characters has no size of its own for them.
     shape = volume.source if volume.han or volume.emptied else primary
     with TTFont(shape) as measured:
         metrics = _read_metrics(measured)
     assert metrics
     stack = FontStack(shape)
-    renderer = GlyphRenderer(stack, config.data.img_size, config.data.padding)
-    return _add_glyphs(
+    renderer = GlyphRenderer(stack, config.data.image_size, config.data.padding)
+    _write_glyphs(
         font,
-        volume.added,
+        volume,
         outlines,
-        _pixels_to_font(renderer, stack, metrics.advance),
+        cache(partial(_pixels_to_font, renderer, stack)),
         metrics,
         config.package.curve_error_units,
+        outcome,
     )
 
 
@@ -265,7 +330,7 @@ def _pixels_to_font(
         glyph for c in sorted(fonts.codepoints()) if (glyph := fonts.glyph(c))
     )
     added = replace(any_glyph, advance=advance)
-    flip = (1, 0, 0, -1, 0, renderer.img_size)
+    flip = (1, 0, 0, -1, 0, renderer.image_size)
     return renderer.transform(added).inverse().transform(flip)
 
 
@@ -316,50 +381,86 @@ def _trace(svg: Path, to_font: Transform, clockwise: bool) -> RecordingPen:
     return reversed_pen
 
 
-def _add_glyphs(
+def _metrics_of(font: TTFont, name: str, common: Metrics) -> Metrics:
+    """The widths of a glyph of the font, which a replacement keeps."""
+    advance = font["hmtx"][name][0]
+    if "vmtx" not in font:
+        return Metrics(advance, None, None)
+    height, top = font["vmtx"][name]
+    if "VORG" in font:
+        vorg = font["VORG"]
+        origin = vorg.VOriginRecords.get(name, vorg.defaultVertOriginY)
+    elif bounds := _bounds(font.getGlyphSet(), name):
+        origin = round(top + bounds[3])
+    else:
+        origin = common.vertical_origin
+    return Metrics(advance, height, origin)
+
+
+def _write_glyphs(
     font: TTFont,
-    codepoints: list[int],
+    volume: _Volume,
     outlines: dict[int, Path],
-    to_font: Transform,
-    metrics: Metrics,
+    to_font: Callable[[int], Transform],
+    common: Metrics,
     curve_error: float,
-) -> list[int]:
-    """Append one glyph per code point. Returns those that came out empty."""
+    outcome: _Outcome,
+) -> None:
+    """One glyph per code point: drawn over the one it has, or appended."""
     for tag in _DROPPED:
         if tag in font:
             del font[tag]
-    hmtx = font["hmtx"]
-    writer = (
-        _CffWriter(font, metrics.advance)
-        if "CFF " in font
-        else _TrueTypeWriter(font, curve_error)
-    )
+    writer = _CffWriter(font) if "CFF " in font else _TrueTypeWriter(font, curve_error)
     order = list(font.getGlyphOrder())
     taken = set(order)
-    mapping, empty = {}, []
-    for codepoint in codepoints:
-        name = writer.name(codepoint, taken)
-        contours = _trace(outlines[codepoint], to_font, writer.clockwise)
-        bounds = writer.add(name, contours)
+    cmap = dict(font.getBestCmap() or {})
+    shared = _shared(font, volume.replaced)
+    # Read before any glyph changes.
+    old = {c: _metrics_of(font, cmap[c], common) for c in volume.replaced}
+    mapping = {}
+    for codepoint in [*volume.replaced, *volume.added]:
+        replacing = codepoint in old
+        metrics = old[codepoint] if replacing else common
+        contours = _trace(
+            outlines[codepoint], to_font(metrics.advance), writer.clockwise
+        )
+        area = ControlBoundsPen(None)
+        contours.replay(area)
+        if replacing and area.bounds is None:
+            outcome.kept.append(codepoint)
+            continue
+        if replacing and codepoint not in shared:
+            name = cmap[codepoint]
+        else:
+            name = writer.name(codepoint, taken)
+            order.append(name)
+            taken.add(name)
+            mapping[codepoint] = name
+        bounds = writer.add(name, contours, metrics.advance)
         if bounds is None:
-            empty.append(codepoint)
-        x_min, y_max = (bounds[0], bounds[3]) if bounds else (0, 0)
-        hmtx.metrics[name] = (metrics.advance, round(x_min))
-        if "vmtx" in font and metrics.vertical_origin is not None:
-            top = metrics.vertical_origin - round(y_max)
-            font["vmtx"].metrics[name] = (metrics.vertical_advance, top)
-            if "VORG" in font:
-                vorg = font["VORG"]
-                if metrics.vertical_origin != vorg.defaultVertOriginY:
-                    vorg.VOriginRecords[name] = metrics.vertical_origin
-        order.append(name)
-        taken.add(name)
-        mapping[codepoint] = name
+            outcome.empty.append(codepoint)
+        _set_metrics(font, name, metrics, bounds)
     font.setGlyphOrder(order)
     writer.finish(order)
     _add_to_cmap(font, mapping)
     font["OS/2"].recalcUnicodeRanges(font)
-    return empty
+
+
+def _set_metrics(
+    font: TTFont,
+    name: str,
+    metrics: Metrics,
+    bounds: tuple[float, float, float, float] | None,
+) -> None:
+    x_min, y_max = (bounds[0], bounds[3]) if bounds else (0, 0)
+    font["hmtx"].metrics[name] = (metrics.advance, round(x_min))
+    if "vmtx" in font and metrics.vertical_origin is not None:
+        top = metrics.vertical_origin - round(y_max)
+        font["vmtx"].metrics[name] = (metrics.vertical_advance, top)
+        if "VORG" in font:
+            vorg = font["VORG"]
+            if metrics.vertical_origin != vorg.defaultVertOriginY:
+                vorg.VOriginRecords[name] = metrics.vertical_origin
 
 
 def _free_name(codepoint: int, taken: set[str]) -> str:
@@ -382,7 +483,7 @@ class _TrueTypeWriter:
         return _free_name(codepoint, taken)
 
     def add(
-        self, name: str, contours: RecordingPen
+        self, name: str, contours: RecordingPen, advance: int
     ) -> tuple[float, float, float, float] | None:
         pen = TTGlyphPen(None)
         contours.replay(Cu2QuPen(pen, self.curve_error))
@@ -404,20 +505,16 @@ class _CffWriter:
 
     clockwise = False
 
-    def __init__(self, font: TTFont, advance: int) -> None:
+    def __init__(self, font: TTFont) -> None:
+        self.font = font
         cff: Any = font["CFF "].cff
         self.top = cff[cff.fontNames[0]]
         self.global_subrs = cff.GlobalSubrs
         self.cid = hasattr(self.top, "ROS")
-        private = self._join_han_dictionary(font) if self.cid else self.top.Private
-        self.private = private
-        # A charstring leaves out the default width, and writes others relative
-        # to the nominal one.
-        default = getattr(private, "defaultWidthX", 0)
-        nominal = getattr(private, "nominalWidthX", 0)
-        self.width = None if advance == default else advance - nominal
+        if self.cid:
+            self._join_han_dictionary(font)
 
-    def _join_han_dictionary(self, font: TTFont) -> Any:
+    def _join_han_dictionary(self, font: TTFont) -> None:
         cmap = font.getBestCmap() or {}
         used = Counter(
             self.top.FDSelect[font.getGlyphID(cmap[c])]
@@ -426,7 +523,6 @@ class _CffWriter:
         # A further volume starts with `.notdef` alone.
         self.dictionary = used.most_common(1)[0][0] if used else self.top.FDSelect[0]
         self.next_cid = 1
-        return self.top.FDArray[self.dictionary].Private
 
     def name(self, codepoint: int, taken: set[str]) -> str:
         if not self.cid:
@@ -437,18 +533,35 @@ class _CffWriter:
         return f"cid{self.next_cid:05d}"
 
     def add(
-        self, name: str, contours: RecordingPen
+        self, name: str, contours: RecordingPen, advance: int
     ) -> tuple[float, float, float, float] | None:
-        pen = T2CharStringPen(self.width, None)
-        contours.replay(pen)
-        charstring = pen.getCharString(self.private, self.global_subrs)
         strings = self.top.CharStrings
-        if strings.charStringsAreIndexed:
+        there = name in strings.charStrings
+        if not self.cid:
+            private = self.top.Private
+        else:
+            # A glyph that is there stays with its dictionary.
+            index = (
+                self.top.FDSelect[self.font.getGlyphID(name)]
+                if there
+                else self.dictionary
+            )
+            private = self.top.FDArray[index].Private
+        # A charstring leaves out the default width, and writes others relative
+        # to the nominal one.
+        default = getattr(private, "defaultWidthX", 0)
+        nominal = getattr(private, "nominalWidthX", 0)
+        pen = T2CharStringPen(None if advance == default else advance - nominal, None)
+        contours.replay(pen)
+        charstring = pen.getCharString(private, self.global_subrs)
+        if there:
+            strings[name] = charstring
+        elif strings.charStringsAreIndexed:
             strings.charStringsIndex.append(charstring)
             strings.charStrings[name] = len(strings.charStringsIndex) - 1
         else:
             strings.charStrings[name] = charstring
-        if self.cid:
+        if self.cid and not there:
             self.top.FDSelect.append(self.dictionary)
         bounds = ControlBoundsPen(None)
         contours.replay(bounds)

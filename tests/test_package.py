@@ -4,12 +4,14 @@ import os
 import shutil
 from collections import Counter
 from pathlib import Path
+from typing import cast
 
+import numpy as np
 import pytest
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.boundsPen import ControlBoundsPen
 from fontTools.ttLib import TTFont
-from test_generate import drawn, trained  # noqa: F401  (fixture)
-from test_training import CHARACTERS, config, run  # noqa: F401  (fixture)
+from helpers import CHARACTERS, drawn, run
 
 from hanzigen.fonts import package
 from hanzigen.fonts.license import declared_names
@@ -24,7 +26,7 @@ FONT = Path("outputs/demo/package/my-font.ttf")
 
 
 @pytest.fixture
-def outlines(trained: Path) -> Path:  # noqa: F811
+def outlines(trained: Path) -> Path:
     """A generated glyph replaced by a known outline: a square with a hole."""
     assert run("generate", trained) == 0
     assert run("vectorize", trained) == 0
@@ -32,7 +34,7 @@ def outlines(trained: Path) -> Path:  # noqa: F811
     return trained
 
 
-def test_every_drawn_glyph_gets_an_outline(trained: Path) -> None:  # noqa: F811
+def test_every_drawn_glyph_gets_an_outline(trained: Path) -> None:
     assert run("generate", trained) == 0
     assert run("vectorize", trained) == 0
 
@@ -40,7 +42,7 @@ def test_every_drawn_glyph_gets_an_outline(trained: Path) -> None:  # noqa: F811
     assert svgs == [name.removesuffix(".png") for name in drawn()]
 
 
-def test_worker_processes_trace_the_same_outlines(trained: Path) -> None:  # noqa: F811
+def test_worker_processes_trace_the_same_outlines(trained: Path) -> None:
     svg = Path("outputs/demo/vectorize/U+767E.svg")
     assert run("generate", trained) == 0
     assert run("vectorize", trained) == 0
@@ -105,7 +107,7 @@ def test_more_fonts_of_an_otf(outlines: Path, monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_a_folder_of_weights_is_refused(
-    config: Path,  # noqa: F811
+    config: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     target = next(Path().rglob("target*.ttf"))
@@ -324,7 +326,7 @@ def test_the_family_name_can_be_chosen(outlines: Path) -> None:
 
 
 def test_run_goes_from_nothing_to_a_font(
-    trained: Path,  # noqa: F811
+    trained: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     Path("outputs").rename("trained-before")
@@ -341,7 +343,7 @@ def test_run_goes_from_nothing_to_a_font(
 
 
 def test_run_refuses_a_font_it_could_not_package_before_training(
-    config: Path,  # noqa: F811
+    config: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     target = next(Path().rglob("target*.ttf"))
@@ -356,7 +358,7 @@ def test_run_refuses_a_font_it_could_not_package_before_training(
 
 
 def test_changed_tracing_settings_trace_again(
-    trained: Path,  # noqa: F811
+    trained: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert run("generate", trained) == 0
@@ -366,3 +368,111 @@ def test_changed_tracing_settings_trace_again(
 
     assert run("vectorize", trained, "--vectorize.tolerance-px", "1.0") == 0
     assert "1 to trace" in capsys.readouterr().out
+
+
+def render(codepoint: int, font: Path = FONT) -> np.ndarray:
+    image = GlyphRenderer(FontStack(font), 32, 0.10).render(codepoint)
+    assert image is not None
+    return image
+
+
+def has_hole(image: np.ndarray) -> bool:
+    """The square with a hole of `SVG`."""
+    return bool(image[10, 10] > 0.9 and image[16, 16] < 0.1)
+
+
+def replace(config: Path, *codepoints: int) -> int:
+    """Package with the outline of `SVG` for `codepoints`, which the font has."""
+    for codepoint in codepoints:
+        Path(f"outputs/demo/vectorize/U+{codepoint:04X}.svg").write_text(SVG)
+    return run("package", config, "--package.replace-existing")
+
+
+@pytest.mark.parametrize("outlines_of_target", ["ttf", "otf", "cid"])
+def test_glyphs_the_font_has_are_replaced_only_when_asked(
+    outlines: Path, outlines_of_target: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    suffix = ".ttf" if outlines_of_target == "ttf" else ".otf"
+    packaged = FONT.with_suffix(suffix)
+    target = next(Path().rglob(f"target*{suffix}"))
+    Path("outputs/demo/vectorize/U+4E00.svg").write_text(SVG)
+
+    assert run("package", outlines) == 0
+    assert not has_hole(render(ord("一"), packaged))
+    assert "1 outlines skipped" in capsys.readouterr().out
+
+    assert replace(outlines, ord("一")) == 0
+
+    assert "1 characters added, 1 replaced" in capsys.readouterr().out
+    assert has_hole(render(ord("一"), packaged))
+    assert not has_hole(render(ord("二"), packaged))
+    original, new = TTFont(target), TTFont(packaged)
+    # Drawn over: only the missing character takes a glyph.
+    assert new["maxp"].numGlyphs == original["maxp"].numGlyphs + 1
+    name = (original.getBestCmap() or {})[ord("一")]
+    assert (new.getBestCmap() or {})[ord("一")] == name
+    assert new["hmtx"][name][0] == original["hmtx"][name][0]
+
+
+def test_an_empty_outline_replaces_nothing(
+    outlines: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = render(ord("一"), next(Path().rglob("target*.ttf")))
+    svg = Path("outputs/demo/vectorize/U+4E00.svg")
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"><path d=""/></svg>')
+
+    assert run("package", outlines, "--package.replace-existing") == 0
+
+    printed = capsys.readouterr().out
+    assert "their outline is empty (一)" in printed
+    assert "1 characters added, 0 replaced" in printed
+    assert np.array_equal(render(ord("一")), before)
+
+
+@pytest.mark.parametrize("shared_of_target", [True])
+def test_a_shared_glyph_is_left_to_the_other_character(outlines: Path) -> None:
+    target = next(Path().rglob("target*.ttf"))
+
+    assert replace(outlines, ord("一")) == 0
+
+    assert has_hole(render(ord("一")))
+    assert not has_hole(render(ord("二")))
+    # One more for the missing character, one for the one that shared.
+    assert TTFont(FONT)["maxp"].numGlyphs == TTFont(target)["maxp"].numGlyphs + 2
+
+
+@pytest.mark.parametrize("shared_of_target", [True])
+def test_a_full_font_keeps_a_shared_glyph(
+    outlines: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    glyphs = TTFont(next(Path().rglob("target*.ttf")))["maxp"].numGlyphs
+    monkeypatch.setattr(package, "MAX_GLYPHS", glyphs)
+
+    assert replace(outlines, ord("一"), ord("三")) == 0
+
+    assert "no room for a glyph of their own (一)" in capsys.readouterr().out
+    assert not has_hole(render(ord("一")))
+    assert has_hole(render(ord("三")))  # its own glyph takes no room
+
+
+@pytest.mark.parametrize("vertical_of_target", [True])
+@pytest.mark.parametrize("outlines_of_target", ["ttf", "otf", "cid"])
+def test_vertical_metrics(outlines: Path, outlines_of_target: str) -> None:
+    """New glyphs get the common ones, a replaced glyph keeps its own."""
+    suffix = ".ttf" if outlines_of_target == "ttf" else ".otf"
+    packaged = FONT.with_suffix(suffix)
+
+    assert run("package", outlines, "--package.replace-existing") == 0
+    assert replace(outlines, ord("一")) == 0
+
+    font = TTFont(packaged)
+    for character in "百一":
+        name = (font.getBestCmap() or {})[ord(character)]
+        pen = ControlBoundsPen(font.getGlyphSet())
+        font.getGlyphSet()[name].draw(pen)
+        height, top = font["vmtx"][name]
+        assert height == 1000
+        # The origin, above the highest point by the top side bearing.
+        assert top + cast("tuple", pen.bounds)[3] == pytest.approx(880, abs=1)

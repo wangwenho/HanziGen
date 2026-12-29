@@ -16,13 +16,13 @@ from hanzigen.fonts.stack import FontStack, Glyph
 
 
 class GlyphRenderer:
-    """Draws glyphs of `fonts` on square canvases of `img_size` pixels. A glyph
+    """Draws glyphs of `fonts` on square canvases of `image_size` pixels. A glyph
     is centred horizontally on its advance width and vertically on the middle of
     the ascender and descender of its font."""
 
-    def __init__(self, fonts: FontStack, img_size: int, padding: float) -> None:
+    def __init__(self, fonts: FontStack, image_size: int, padding: float) -> None:
         self.fonts = fonts
-        self.img_size = img_size
+        self.image_size = image_size
         self.padding = padding
 
     def center_of(self, glyph: Glyph) -> tuple[float, float]:
@@ -31,9 +31,9 @@ class GlyphRenderer:
 
     def transform(self, glyph: Glyph) -> Transform:
         """Font units to canvas pixels, both with the y axis pointing up."""
-        scale = self.img_size / (glyph.metrics.units_per_em * (1 + 2 * self.padding))
+        scale = self.image_size / (glyph.metrics.units_per_em * (1 + 2 * self.padding))
         x, y = self.center_of(glyph)
-        half = self.img_size / 2
+        half = self.image_size / 2
         return Transform(scale, 0, 0, scale, half - x * scale, half - y * scale)
 
     def required_padding(self, glyph: Glyph) -> float:
@@ -58,15 +58,15 @@ class GlyphRenderer:
         return clipped, math.ceil(widest * 100) / 100
 
     def render(self, codepoint: int) -> np.ndarray | None:
-        """Ink coverage in [0, 1], shape (img_size, img_size), top row first."""
+        """Ink coverage in [0, 1], shape (image_size, image_size), top row first."""
         glyph = self.fonts.glyph(codepoint)
         if glyph is None:
             return None
         pen = FreeTypePen(glyph.glyph_set)
         glyph.glyph_set[glyph.name].draw(pen)
         image = pen.array(
-            width=self.img_size,
-            height=self.img_size,
+            width=self.image_size,
+            height=self.image_size,
             transform=self.transform(glyph),
         )
         return np.asarray(image, dtype=np.float32)

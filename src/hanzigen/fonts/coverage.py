@@ -201,21 +201,24 @@ class GenerationPlan:
 
     wanted: int
     """Characters in the charset."""
-    missing: int
-    """Of those, the characters the target font lacks."""
+    asked: int
+    """Of those, what is to be drawn: what the target font lacks, or all."""
     drawable: int
-    """Of the missing ones, those the reference font has a glyph for."""
+    """Of the asked ones, those the reference font has a glyph for."""
 
 
 def plan_generation(
-    codepoints: list[int], target: FontStack, reference: FontStack
+    codepoints: list[int],
+    target: FontStack,
+    reference: FontStack,
+    missing_only: bool = True,
 ) -> GenerationPlan:
     """Like `generate`, but trusts the cmap of the reference font instead of
     reading its outlines, which is slow for the whole of Unihan."""
     has = reference.codepoints()
-    missing = [c for c in codepoints if target.glyph(c) is None]
-    drawable = [c for c in missing if c in has or canonical(c) in has]
-    return GenerationPlan(len(codepoints), len(missing), len(drawable))
+    asked = [c for c in codepoints if not missing_only or target.glyph(c) is None]
+    drawable = [c for c in asked if c in has or canonical(c) in has]
+    return GenerationPlan(len(codepoints), len(asked), len(drawable))
 
 
 def analyze_coverage(

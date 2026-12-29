@@ -8,14 +8,13 @@ from pathlib import Path
 
 import pytest
 from diffusers.models.unets.unet_2d import UNet2DModel
-from test_training import config  # noqa: F401  (fixture)
 
 from hanzigen.models.factory import load_vqvae
 
 SCRIPT = Path(__file__).with_name("two_processes.py")
 
 
-def train(config: Path, strategy: str) -> None:  # noqa: F811
+def train(config: Path, strategy: str) -> None:
     result = subprocess.run(
         [sys.executable, str(SCRIPT), str(config), strategy],
         env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1"},
@@ -28,7 +27,7 @@ def train(config: Path, strategy: str) -> None:  # noqa: F811
 
 
 @pytest.fixture
-def trained_on_two_processes(config: Path) -> list[dict[str, int]]:  # noqa: F811
+def trained_on_two_processes(config: Path) -> list[dict[str, int]]:
     train(config, "fork")
     return [
         json.loads(line) for line in Path("notes.jsonl").read_text().split("\n") if line
@@ -70,7 +69,7 @@ def test_a_batch_is_shared_between_the_processes(
     assert sizes == [2, 2]  # a batch of 4 glyphs in each stage, 2 per process
 
 
-def test_spawned_processes_train_the_first_stage(config: Path) -> None:  # noqa: F811
+def test_spawned_processes_train_the_first_stage(config: Path) -> None:
     train(config, "spawn")
 
     output = Path("outputs/demo")

@@ -43,8 +43,8 @@ def test_dataset(make_font: MakeFont, num_workers: int) -> None:
     reference = make_font({SHE: BOX}, name="reference")
     dataset = GlyphPairDataset(
         [SHE, SHE_COMPAT],
-        GlyphRenderer(FontStack(target), img_size=64, padding=0.1),
-        GlyphRenderer(FontStack(reference), img_size=64, padding=0.1),
+        GlyphRenderer(FontStack(target), image_size=64, padding=0.1),
+        GlyphRenderer(FontStack(reference), image_size=64, padding=0.1),
     )
     dataset[0]  # open the fonts in this process before workers start
 

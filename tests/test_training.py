@@ -7,14 +7,13 @@ from pathlib import Path
 
 import pytest
 import torch
-import yaml
 from conftest import TINY_VQVAE, MakeFont
-from fakes import FakeFid, FakeLpips
+from fakes import FakeLpips
+from helpers import CHARACTERS, named, run
 from mlflow import MlflowClient
 from PIL import Image
 
 from hanzigen import metrics
-from hanzigen.cli import main
 from hanzigen.dataset.datamodule import GlyphDataModule
 from hanzigen.dataset.split import load_or_create_splits
 from hanzigen.models.factory import load_vqvae
@@ -24,53 +23,6 @@ from hanzigen.training import vqvae as vqvae_module
 from hanzigen.training.grid import CELL, HEADER
 from hanzigen.training.ldm import LDMModule
 from hanzigen.training.vqvae import VQVAEModule
-
-CHARACTERS = [ord(c) for c in "一二三四五六七八九十"]
-
-
-@pytest.fixture
-def config(
-    make_font: MakeFont,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    charsets: None,
-    tiny_models: Path,
-    outlines_of_target: str,
-    volumes_of_target: int,
-) -> Path:
-    glyphs = {c: (100 + 20 * i, 0, 900, 800) for i, c in enumerate(CHARACTERS)}
-    first = dict(list(glyphs.items())[: 6 if volumes_of_target == 2 else None])
-    target = make_font(first, name="target", kind=outlines_of_target)
-    if volumes_of_target == 2:
-        rest = {c: box for c, box in glyphs.items() if c not in first}
-        make_font(rest, name="target-2", folder="target")
-    stage = {"batch_size": 4, "epochs": 1, "precision": "32-true"}
-    settings = {
-        "font": {
-            "target": str(target.parent),
-            "reference": str(make_font(glyphs, name="reference").parent),
-        },
-        "data": {"img_size": 32},
-        "hardware": {"num_workers": 0, "compile": False},  # no compiling in tests
-        "vqvae": stage,
-        "ldm": {"sample_steps": 2, **stage},
-    }
-    path = tmp_path / "demo.yaml"
-    path.write_text(yaml.safe_dump(settings))
-    monkeypatch.chdir(tmp_path)
-    # The real metrics download pretrained networks.
-    monkeypatch.setattr(metrics, "LearnedPerceptualImagePatchSimilarity", FakeLpips)
-    monkeypatch.setattr(metrics, "FrechetInceptionDistance", FakeFid)
-    return path
-
-
-def run(command: str, config: Path, *flags: str) -> int:
-    return main([command, "--config", str(config), *flags])
-
-
-def named(config: Path, name: str) -> Path:
-    """A copy of `config` for another run."""
-    return Path(shutil.copy(config, config.with_name(f"{name}.yaml")))
 
 
 def test_both_stages(config: Path) -> None:
@@ -143,7 +95,7 @@ def test_ctrl_c_in_a_training_says_so(
     assert "interrupted" in capsys.readouterr().err
 
 
-def test_samples_show_as_many_glyphs_as_a_batch(
+def test_previews_show_as_many_glyphs_as_a_batch(
     config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     counts: list[int] = []
@@ -272,10 +224,10 @@ def test_changed_settings_are_refused(
 ) -> None:
     assert run("train-vqvae", config) == 0
 
-    assert run("train-ldm", config, "--data.img-size", "64") == 1
+    assert run("train-ldm", config, "--data.image-size", "64") == 1
 
     error = capsys.readouterr().err
-    assert "data.img_size is 64, but the VQ-VAE was trained with 32" in error
+    assert "data.image_size is 64, but the VQ-VAE was trained with 32" in error
 
 
 def test_divergence_stops_training(

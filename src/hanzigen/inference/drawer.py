@@ -29,7 +29,7 @@ def load_drawer(
         .eval()
     )
     ldm = config.ldm
-    scheduler = build_scheduler(ldm.timesteps, ldm.beta_start, ldm.beta_end)
+    scheduler = build_scheduler(ldm.train_timesteps, ldm.beta_start, ldm.beta_end)
     stats = latent.LatentStats.load(vqvae_stage.latent)
 
     def draw(references: torch.Tensor, codepoints: list[int]) -> torch.Tensor:

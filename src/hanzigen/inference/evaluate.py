@@ -1,14 +1,17 @@
-"""Score the model on the validation glyphs, which it did not learn from.
+"""Score the model on the validation glyphs, which it did not learn from, and on
+as many training glyphs, to tell how much worse it does on new ones.
 
-The drawn glyphs go to `outputs/<name>/evaluate/generated/` and those of the target
-font to `target/`. The scores are in `evaluate/metrics.json`: LPIPS, PSNR and SSIM of each
-glyph and their mean, and the FID of the drawn glyphs against the real ones.
-Running it again redraws them; `run` skips a model that has its scores.
+The drawn glyphs go to `outputs/<name>/evaluate/<split>/generated/` and those of
+the target font to `<split>/target/`. The scores of each split are in
+`evaluate/metrics.json`: LPIPS, PSNR and SSIM of each glyph and their mean, and
+the FID of the drawn glyphs against the real ones. Running it again redraws them;
+`run` skips a model that has its scores.
 
-These glyphs also chose the best U-Net during training, so the scores are
-slightly optimistic.
+The validation glyphs also chose the best U-Net during training, so their scores
+are slightly optimistic.
 """
 
+import random
 from collections.abc import Callable
 from statistics import fmean
 from typing import cast
@@ -35,9 +38,11 @@ from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.inference.drawer import load_drawer
 from hanzigen.paths import RunPaths
 from hanzigen.records import check_model, model_fingerprints
+from hanzigen.seeds import derived_seed
 from hanzigen.terminal import Bar, done, say, warn
 
 METRICS = ("lpips", "psnr", "ssim")
+SPLITS = ("val", "train")
 
 
 def is_current(config: Config) -> bool:
@@ -53,7 +58,19 @@ def is_current(config: Config) -> bool:
 def _asked(config: Config, paths: RunPaths) -> dict[str, object]:
     """What was scored, and how: kept with the scores."""
     settings = config.evaluate.model_dump(mode="json")
-    return settings | {"model": model_fingerprints(paths)}
+    return settings | {"splits": list(SPLITS), "model": model_fingerprints(paths)}
+
+
+def _codepoints(config: Config, paths: RunPaths) -> dict[str, list[int]]:
+    """What to score in each split: all of validation, and as many of training,
+    so that the two FIDs can be compared."""
+    val, train = (read_charset(paths.split_file(split)) for split in SPLITS)
+    # Of the split, not of the noise: another `evaluate.seed` scores the same ones.
+    chosen = random.Random(derived_seed(config.data.split_seed, "evaluate"))
+    return {
+        "val": val,
+        "train": sorted(chosen.sample(train, min(len(val), len(train)))),
+    }
 
 
 def evaluate(config: Config) -> None:
@@ -61,39 +78,43 @@ def evaluate(config: Config) -> None:
     paths = RunPaths(config.name)
     data = config.data
     options = config.evaluate
-    target = GlyphRenderer(open_target(config.font.target), data.img_size, data.padding)
+    target = GlyphRenderer(
+        open_target(config.font.target), data.image_size, data.padding
+    )
     reference = GlyphRenderer(
-        FontStack(config.font.reference), data.img_size, data.padding
+        FontStack(config.font.reference), data.image_size, data.padding
     )
     draw = load_drawer(config, options.sample_steps, options.seed)
     lpips = metrics.lpips("none")
     fid = metrics.fid(options.fid_features)
 
-    codepoints = read_charset(paths.split_file("val"))
-    dataset = GlyphPairDataset(codepoints, target, reference)
+    codepoints = _codepoints(config, paths)
     say(
         "evaluate",
-        f"{len(dataset):,} validation glyphs on {hardware.describe(config.hardware)}",
+        f"{len(codepoints['val']):,} validation and {len(codepoints['train']):,} "
+        f"training glyphs on {hardware.describe(config.hardware)}",
     )
-    scores, fid_score = _score(config, paths, dataset, draw, lpips, fid)
-    means = {
-        metric: fmean(score[metric] for score in scores.values()) for metric in METRICS
-    }
-    report = _asked(config, paths) | {
-        "glyphs": len(scores),
-        "scores": {**means, "fid": fid_score},
-        "per_glyph": {f"U+{c:04X}": s for c, s in scores.items()},
-    }
-    say(
-        "evaluate",
-        f"LPIPS {means['lpips']:.4f}  PSNR {means['psnr']:.2f}  SSIM "
-        f"{means['ssim']:.4f}  FID {fid_score:.2f}",
-    )
-    if len(scores) < options.fid_features:
+    report = _asked(config, paths)
+    for split in SPLITS:
+        dataset = GlyphPairDataset(codepoints[split], target, reference)
+        fid.reset()
+        scores, fid_score = _score(config, paths, split, dataset, draw, lpips, fid)
+        means = {m: fmean(score[m] for score in scores.values()) for m in METRICS}
+        report[split] = {
+            "glyphs": len(scores),
+            "scores": {**means, "fid": fid_score},
+            "per_glyph": {f"U+{c:04X}": s for c, s in scores.items()},
+        }
+        say(
+            "evaluate",
+            f"{split:<5}  LPIPS {means['lpips']:.4f}  PSNR {means['psnr']:.2f}  "
+            f"SSIM {means['ssim']:.4f}  FID {fid_score:.2f}",
+        )
+    if min(map(len, codepoints.values())) < options.fid_features:
         warn(
             "evaluate",
             f"FID from fewer glyphs than the {options.fid_features} features: "
-            "compare it only on the same glyphs",
+            "compare it only on the same number of glyphs",
         )
     write_json(paths.metrics_file, report)
     done("evaluate", paths.evaluate_dir)
@@ -102,6 +123,7 @@ def evaluate(config: Config) -> None:
 def _score(
     config: Config,
     paths: RunPaths,
+    split: str,
     dataset: GlyphPairDataset,
     draw: Callable[[torch.Tensor, list[int]], torch.Tensor],
     lpips: LearnedPerceptualImagePatchSimilarity,
@@ -115,11 +137,13 @@ def _score(
         num_workers=config.hardware.num_workers,
         collate_fn=default_collate,
     )
-    folders = {kind: paths.evaluate_images(kind) for kind in ("generated", "target")}
+    folders = {
+        kind: paths.evaluate_images(split, kind) for kind in ("generated", "target")
+    }
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
     scores: dict[int, dict[str, float]] = {}
-    with Bar("evaluate", len(dataset), "drawing") as bar:
+    with Bar("evaluate", len(dataset), f"drawing {split}") as bar:
         for batch in loader:
             codepoints = batch["codepoint"].tolist()
             drawn = draw(batch["reference"], codepoints)
