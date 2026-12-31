@@ -1,3 +1,5 @@
+"""The built-in character lists and reading them."""
+
 from pathlib import Path
 
 import pytest

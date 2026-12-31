@@ -1,9 +1,7 @@
-"""Draw the glyphs the target font is missing, or all of the charsets.
+"""Drawing the glyphs of the charsets.
 
-Only the `model/` folders of the two stages are read. Glyphs are saved as
-`outputs/<name>/generate/U+XXXX.png`; existing files are kept, so deleting one
-draws it again. The noise comes from `generate.seed` and the character, so the
-same seed gives nearly the same glyph.
+Existing PNGs are kept, so deleting one draws it again. The noise comes from
+`generate.seed` and the character, so the same seed gives nearly the same glyph.
 """
 
 import torch
@@ -50,7 +48,7 @@ def generate(config: Config) -> None:
     say("generate", f"{len(todo):,} to draw, {kept:,} already there")
 
     if todo:
-        say("generate", f"drawing on {hardware.describe(config.hardware)}")
+        say("generate", f"on {hardware.describe(config.hardware)}")
         draw = load_drawer(config, config.generate.sample_steps, config.generate.seed)
         renderer = GlyphRenderer(reference, config.data.image_size, config.data.padding)
         size = config.generate.batch_size
@@ -76,9 +74,7 @@ def generate(config: Config) -> None:
 def _glyphs_to_draw(
     config: Config, target: FontStack, reference: FontStack
 ) -> tuple[list[int], dict[int, int]]:
-    """The code points to draw, and which code point of the reference font shows
-    each: the characters of `generate.charsets` that the target lacks, or all of
-    them without `generate.missing_only`."""
+    """The code points to draw, and the reference code point of each."""
     charset = load_charset(*config.generate.charsets)
     missing_only = config.generate.missing_only
     wanted = [c for c in charset if not missing_only or target.glyph(c) is None]

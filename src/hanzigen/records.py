@@ -39,8 +39,11 @@ TRAINED_WITH = (
 
 
 def make_record(config: Config, stage: str, **extra: Any) -> dict[str, Any]:
-    """The settings `stage` is trained with, the architecture of its model, the
-    fingerprints of its fonts, and anything else that must not change."""
+    """What must not change while or after `stage` is trained.
+
+    Its settings, the architecture of its model, the fingerprints of its fonts, and
+    anything `extra`.
+    """
     settings = config.model_dump(mode="json", include={"name", "font", "data", stage})
     files = {
         "architecture": read_architecture(stage),
@@ -104,8 +107,11 @@ def check_record(
     fields: tuple[str, ...],
     remedy: str,
 ) -> None:
-    """Raise if `current` differs from the record in `path`. A field the record
-    does not have, from before the setting existed, is not compared."""
+    """Raise if `current` differs from the record in `path`.
+
+    A field the record does not have, from before the setting existed, is not
+    compared.
+    """
     recorded = read_json(path)
     differences = [
         f"  {field} is {_get(current, field)}, "
@@ -127,8 +133,7 @@ def check_record(
 
 
 def check_model(config: Config) -> None:
-    """Raise unless `vqvae/model/` and `ldm/model/` are complete and were
-    trained with these fonts and rendering settings."""
+    """Raise unless both models are complete and fit `config`."""
     paths = RunPaths(config.name)
     vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
     if not (vqvae_stage.finished.is_file() and unet_stage.finished.is_file()):

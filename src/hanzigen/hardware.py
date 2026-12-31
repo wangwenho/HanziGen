@@ -8,14 +8,16 @@ from hanzigen.config import HardwareConfig
 
 # `ddp` would run the whole command again in every process, and the code around
 # `fit` (writing records, measuring the latent space, then drawing glyphs in
-# `run`) is meant to run once. `ddp_spawn` starts its processes inside `fit`, so
+# `build`) is meant to run once. `ddp_spawn` starts its processes inside `fit`, so
 # only the training is shared.
 MULTI_GPU_STRATEGY = "ddp_spawn"
 
 
 def accelerator(hardware: HardwareConfig) -> Literal["cuda", "mps", "cpu"]:
-    """What `hardware.accelerator` stands for on this machine. Raises if it names
-    one this machine does not have, rather than falling back to the CPU."""
+    """What `hardware.accelerator` stands for on this machine.
+
+    Raises if it names one that is not there, rather than falling back to the CPU.
+    """
     wanted = hardware.accelerator
     if wanted == "cpu":
         return "cpu"
@@ -45,8 +47,10 @@ def check_devices(hardware: HardwareConfig) -> None:
 
 
 def device(hardware: HardwareConfig) -> torch.device:
-    """Where everything but the training itself runs: on CUDA, the first of
-    `hardware.devices`."""
+    """Where everything but the training itself runs.
+
+    On CUDA, the first of `hardware.devices`.
+    """
     check_devices(hardware)
     kind = accelerator(hardware)
     if kind == "cuda":
@@ -54,11 +58,15 @@ def device(hardware: HardwareConfig) -> torch.device:
     return torch.device(kind)
 
 
-def describe(hardware: HardwareConfig) -> str:
-    """The devices a training runs on, by name."""
+def describe(hardware: HardwareConfig, training: bool = False) -> str:
+    """The devices a step runs on, by name.
+
+    Only training uses more than the first of `hardware.devices`.
+    """
     match accelerator(hardware):
         case "cuda":
-            return ", ".join(map(torch.cuda.get_device_name, hardware.devices))
+            gpus = hardware.devices if training else hardware.devices[:1]
+            return ", ".join(map(torch.cuda.get_device_name, gpus))
         case "mps":
             return "Apple GPU (MPS)"
         case "cpu":

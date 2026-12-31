@@ -16,9 +16,11 @@ from hanzigen.paths import RunPaths
 def load_drawer(
     config: Config, steps: int, seed: int
 ) -> Callable[[torch.Tensor, list[int]], torch.Tensor]:
-    """Reference images and their code points in, drawn glyphs in [-1, 1] out.
-    `check_model` has to have passed: the noising process is taken from
-    `config`."""
+    """Load a function from reference images to glyphs in [-1, 1].
+
+    It takes the code points of the images too. `check_model` has to have passed:
+    the noising process is taken from `config`.
+    """
     paths = RunPaths(config.name)
     vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
     device = hardware.device(config.hardware)
@@ -34,8 +36,9 @@ def load_drawer(
 
     def draw(references: torch.Tensor, codepoints: list[int]) -> torch.Tensor:
         condition = latent.encode(vqvae, references.to(device))
-        condition = (condition - stats.shift) * stats.scale
+        condition = latent.normalize(condition, stats.shift, stats.scale)
         drawn = sample(unet, scheduler, condition, codepoints, steps=steps, seed=seed)
-        return latent.decode(vqvae, drawn / stats.scale + stats.shift).clamp(-1, 1)
+        drawn = latent.denormalize(drawn, stats.shift, stats.scale)
+        return latent.decode(vqvae, drawn).clamp(-1, 1)
 
     return draw

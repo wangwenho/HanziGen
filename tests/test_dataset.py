@@ -1,3 +1,5 @@
+"""Splits and glyph pairs."""
+
 import pytest
 from conftest import MakeFont
 from torch.utils.data import DataLoader

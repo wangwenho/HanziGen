@@ -1,3 +1,5 @@
+"""The optimizer and schedule of both stages."""
+
 from collections.abc import Iterable
 
 import torch

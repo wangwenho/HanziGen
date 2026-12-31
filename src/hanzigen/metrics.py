@@ -12,8 +12,10 @@ from torchmetrics.image import (
 def lpips(
     reduction: Literal["mean", "none"] = "mean",
 ) -> LearnedPerceptualImagePatchSimilarity:
-    """LPIPS (lower is better) of images in [-1, 1]; see `rgb`. Build it once: the
-    network behind it is loaded when it is made."""
+    """LPIPS (lower is better) of images in [-1, 1]; see `rgb`.
+
+    Build it once: the network behind it is loaded when it is made.
+    """
     return LearnedPerceptualImagePatchSimilarity(net_type="alex", reduction=reduction)
 
 
@@ -23,9 +25,11 @@ def rgb(images: torch.Tensor) -> torch.Tensor:
 
 
 def fid(features: int) -> FrechetInceptionDistance:
-    """FID (lower is better) of images in [0, 1]; see `unit_rgb`. It compares two
-    sets of images, not single ones. `features` is the size of the Inception
-    features: 2048 is the usual FID, smaller ones suit fewer images."""
+    """FID (lower is better) of images in [0, 1]; see `unit_rgb`.
+
+    It compares two sets of images, not single ones. 2048 `features` is the usual
+    FID; smaller sizes suit fewer images.
+    """
     return FrechetInceptionDistance(feature=features, normalize=True)
 
 

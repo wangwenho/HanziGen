@@ -15,7 +15,6 @@ _UNQUOTED = re.compile(r"[^.,;()<>\n]*")
 
 
 def license_files(font: Path) -> list[Path]:
-    """The license files next to `font`."""
     return sorted(
         path
         for path in font.parent.iterdir()
@@ -40,9 +39,12 @@ def declared_names(text: str) -> list[str]:
 
 
 def check_family_name(font: Path, family: str) -> None:
-    """Raise if `family` uses a Reserved Font Name of `font`: a modified version
-    may not be shown to users under it, nor under any word of it (OFL FAQ 5.4).
-    Only declarations in the font and in the license files next to it are seen."""
+    """Raise if `family` uses a Reserved Font Name of `font`.
+
+    A modified version may not be shown under it, nor under any word of it (OFL
+    FAQ 5.4). Only declarations in the font and the license files next to it are
+    seen.
+    """
     with TTFont(font, fontNumber=0) as opened:
         texts = [
             record.toUnicode()

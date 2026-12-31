@@ -1,14 +1,8 @@
-"""Score the model on the validation glyphs, which it did not learn from, and on
-as many training glyphs, to tell how much worse it does on new ones.
+"""Scores on validation glyphs and as many training glyphs.
 
-The drawn glyphs go to `outputs/<name>/evaluate/<split>/generated/` and those of
-the target font to `<split>/target/`. The scores of each split are in
-`evaluate/metrics.json`: LPIPS, PSNR and SSIM of each glyph and their mean, and
-the FID of the drawn glyphs against the real ones. Running it again redraws them;
-`run` skips a model that has its scores.
-
-The validation glyphs also chose the best U-Net during training, so their scores
-are slightly optimistic.
+The difference tells how much worse the model does on new glyphs. The
+validation glyphs also chose the best U-Net, so their scores are slightly
+optimistic.
 """
 
 import random
@@ -62,8 +56,10 @@ def _asked(config: Config, paths: RunPaths) -> dict[str, object]:
 
 
 def _codepoints(config: Config, paths: RunPaths) -> dict[str, list[int]]:
-    """What to score in each split: all of validation, and as many of training,
-    so that the two FIDs can be compared."""
+    """What to score in each split.
+
+    All of validation, and as many of training, so that the FIDs can be compared.
+    """
     val, train = (read_charset(paths.split_file(split)) for split in SPLITS)
     # Of the split, not of the noise: another `evaluate.seed` scores the same ones.
     chosen = random.Random(derived_seed(config.data.split_seed, "evaluate"))
@@ -89,10 +85,11 @@ def evaluate(config: Config) -> None:
     fid = metrics.fid(options.fid_features)
 
     codepoints = _codepoints(config, paths)
+    say("evaluate", f"on {hardware.describe(config.hardware)}")
     say(
         "evaluate",
         f"{len(codepoints['val']):,} validation and {len(codepoints['train']):,} "
-        f"training glyphs on {hardware.describe(config.hardware)}",
+        "training glyphs",
     )
     report = _asked(config, paths)
     for split in SPLITS:
@@ -129,8 +126,10 @@ def _score(
     lpips: LearnedPerceptualImagePatchSimilarity,
     fid: FrechetInceptionDistance,
 ) -> tuple[dict[int, dict[str, float]], float]:
-    """Draw every glyph of `dataset` into the `generated` folder, save the real
-    ones in `target`, and score them: each drawn glyph, and the FID of all."""
+    """Draw and score every glyph of `dataset`.
+
+    The drawn glyphs are saved in `generated`, the real ones in `target`.
+    """
     loader = DataLoader(
         dataset,
         batch_size=config.evaluate.batch_size,

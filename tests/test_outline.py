@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from hanzigen.inference.outline import Tracing, trace
+from hanzigen.vectorize.outline import Tracing, trace
 
 OPTIONS = Tracing(threshold=128, speck_size_px=4, tolerance_px=0.25)
 

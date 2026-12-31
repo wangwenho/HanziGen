@@ -1,5 +1,4 @@
-"""The settings file `init` writes: every setting with its default, and no
-comments; `hanzigen <command> --help` explains them.
+"""The settings file `init` writes: every default, no comments.
 
 `configs/template.yaml` is a copy for reading, and a test fails when it falls
 behind. Refresh it with `uv run python -m hanzigen.cli.template`.
@@ -17,7 +16,7 @@ class _Dumper(yaml.SafeDumper):
     """Sections as blocks; lists of numbers on one line, of paths one per line."""
 
     def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
-        super().increase_indent(flow, False)  # indent the items of a block list
+        super().increase_indent(flow, False)
 
 
 _Dumper.add_representer(
@@ -31,8 +30,10 @@ _Dumper.add_representer(
 
 
 def render_template() -> str:
-    """The text of a new settings file. The name of a run is that of its file, so
-    it is not in it."""
+    """The text of a new settings file.
+
+    The name of a run is that of its file, so it is not in it.
+    """
     content = Config().model_dump(mode="json", exclude={"name"})
     # One document per setting, so that a blank line separates them.
     return "\n".join(_dump({key: value}) for key, value in content.items())

@@ -1,4 +1,7 @@
-"""The Jigmo reference font (CC0 1.0): https://kamichikoichi.github.io/jigmo/"""
+"""The Jigmo reference font (CC0 1.0).
+
+https://kamichikoichi.github.io/jigmo/
+"""
 
 import hashlib
 import shutil

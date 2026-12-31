@@ -1,12 +1,9 @@
-"""Turn a grey glyph image into outlines of straight lines and cubic curves.
+"""Outlines of lines and cubic curves from a grey glyph image.
 
 The edge is taken where the image crosses the ink threshold, between pixels, so
-the grey of an antialiased edge places it. Each contour is cut at its corners;
-straight stretches become one line fitted through all their points, and the rest
-is fitted with cubic Béziers (P. J. Schneider, "An algorithm for automatically
-fitting digitized curves", Graphics Gems, 1990).
-
-Coordinates are image pixels, y down, with (0, 0) the top left corner.
+antialiasing places it. Contours are cut at corners; straight stretches become
+one line each, and the rest is fitted with cubic Béziers (P. J. Schneider,
+Graphics Gems, 1990). Coordinates are image pixels, y down.
 """
 
 from dataclasses import dataclass
@@ -79,8 +76,10 @@ def _sharpest_turn_near(turns: np.ndarray, index: int) -> float:
 
 
 def _simplify(points: np.ndarray, tolerance: float) -> list[int]:
-    """Douglas-Peucker: indices of the vertices of a polygon that stays within
-    `tolerance` of a closed contour (first point repeated at the end)."""
+    """Douglas-Peucker on a closed contour, returning vertex indices.
+
+    The polygon stays within `tolerance`; the first point is repeated at the end.
+    """
     keep = {0, len(points) - 1}
     far = int(np.linalg.norm(points - points[0], axis=1).argmax())
     keep.add(far)
@@ -179,8 +178,10 @@ def _pieces(
 
 
 def _without_chamfers(points: np.ndarray, pieces: list[_Piece]) -> list[_Piece]:
-    """Antialiasing cuts a sharp corner off with tiny sides. Where they lie
-    between two straight stretches, leave them out: the lines then meet."""
+    """Drop the tiny sides antialiasing cuts sharp corners off with.
+
+    Where they lie between two straight stretches, the lines then meet.
+    """
     long = [
         k
         for k, p in enumerate(pieces)
@@ -206,8 +207,10 @@ def _without_chamfers(points: np.ndarray, pieces: list[_Piece]) -> list[_Piece]:
 def _near_the_meeting(
     points: np.ndarray, first: _Piece, second: _Piece, small: _Piece
 ) -> bool:
-    """Whether `small` lies where the lines of its neighbours cross: anything
-    farther away is a real detail of the shape."""
+    """Whether `small` lies where the lines of its neighbours cross.
+
+    Anything farther away is a real detail of the shape.
+    """
     lines = [
         _line_through(_inner(points[p.start : p.end + 1])) for p in (first, second)
     ]
@@ -277,8 +280,10 @@ def _tangent(
     way: int,
     options: Tracing,
 ) -> np.ndarray:
-    """Unit vector from the end of a curve into it; `way` is 1 at its start and
-    -1 at its end."""
+    """Unit vector from the end of a curve into it.
+
+    `way` is 1 at its start and -1 at its end.
+    """
     count = len(points) - 1
     if _sharpest_turn_near(turns, index) < CORNER_ANGLE:
         if neighbour:  # carry on in the direction of the line

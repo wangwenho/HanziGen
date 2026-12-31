@@ -5,9 +5,10 @@ import torch.distributed as dist
 
 
 class FakeLpips(torch.nn.Module):
-    """The real LPIPS loads a pretrained network, which a test cannot download.
-    This one has the same calls: `update`, `compute` and `reset` for a mean over
-    batches, and `forward` for the value of each glyph or their mean."""
+    """LPIPS without the pretrained network a test cannot download.
+
+    It has the same calls: `update`, `compute`, `reset` and `forward`.
+    """
 
     built = 0
     """How many have been made."""
@@ -46,8 +47,10 @@ class FakeLpips(torch.nn.Module):
 
 
 class FakeFid(torch.nn.Module):
-    """The real FID loads the Inception network. This one compares the mean of the
-    real images with the mean of the drawn ones, and needs both."""
+    """FID without the Inception network.
+
+    It compares the mean of the real images with that of the drawn ones.
+    """
 
     built = 0
     """How many have been made."""

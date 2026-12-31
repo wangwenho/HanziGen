@@ -1,25 +1,20 @@
-"""Output locations. No other module builds output paths.
+"""Output locations; no other module builds output paths.
 
-`<name>` is the name of the config file, without `.yaml`.
+`<name>` is the name of the config file.
 
-    outputs/<name>/        a folder per step, named after it
-    ├── analyze/           coverage.json and character lists
-    ├── splits/            train.txt, val.txt, split.json: made by the first training
-    ├── vqvae/             `train-vqvae`
-    │   ├── model/         what drawing reads: weights, config.json, latent.json
-    │   ├── checkpoints/   to continue a training: best.ckpt, last.ckpt
-    │   └── previews/
-    ├── ldm/               `train-ldm`, laid out like vqvae/
-    ├── evaluate/          metrics.json, val/ and train/ with generated/, target/
-    ├── generate/          U+XXXX.png, model.json
-    ├── vectorize/         U+XXXX.svg, settings.json
-    └── package/           the new font
-    mlflow/                experiment tracking of every name: mlflow.db, artifacts/
+    outputs/<name>/
+    ├── analyze/       coverage.json and character lists
+    ├── splits/        train.txt, val.txt, split.json
+    ├── vqvae/         model/, checkpoints/, previews/
+    ├── ldm/           laid out like vqvae/
+    ├── evaluate/      metrics.json, val/ and train/ glyphs
+    ├── generate/      U+XXXX.png, model.json
+    ├── vectorize/     U+XXXX.svg, settings.json
+    └── package/       the new font
+    mlflow/            mlflow.db, artifacts/
 
-Files the program writes are JSON; YAML is for the settings you write.
-`config.json` is diffusers' description of the model's shape; `training.json` is
-the settings it was trained with. The one in `checkpoints/` is written when a
-stage starts; the one in `model/` when it finishes.
+`training.json` holds the settings of a stage: in `checkpoints/` once it has
+started, in `model/` once it has finished.
 """
 
 from dataclasses import dataclass

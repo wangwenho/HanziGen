@@ -8,7 +8,9 @@ SCORE_SEED = 2027
 
 
 def derived_seed(seed: int, *parts: object) -> int:
-    """A seed of its own for `parts`, the same every time. What an epoch draws
-    comes from this, not from everything drawn before it, so a training that
-    continues draws what an uninterrupted one would have."""
+    """A seed of its own for `parts`, the same every time.
+
+    What an epoch draws comes from this, not from everything drawn before it, so a
+    training that continues draws what an uninterrupted one would have.
+    """
     return random.Random("/".join(map(str, (seed, *parts)))).getrandbits(63)

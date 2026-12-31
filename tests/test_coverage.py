@@ -1,3 +1,5 @@
+"""Coverage reports and `analyze`."""
+
 import json
 from pathlib import Path
 
@@ -6,7 +8,6 @@ from conftest import MakeFont
 
 from hanzigen.charsets import CHARSETS_DIR
 from hanzigen.cli import main
-from hanzigen.cli.tables import coverage_color
 from hanzigen.fonts import jigmo
 from hanzigen.fonts.coverage import (
     CharsetCoverage,
@@ -14,6 +15,7 @@ from hanzigen.fonts.coverage import (
     training_codepoints,
 )
 from hanzigen.fonts.stack import FontStack
+from hanzigen.fonts.table import coverage_color
 
 BOX = (100, 0, 900, 800)
 ONE, TWO, THREE, SHE = (ord(c) for c in "一二三社")

@@ -35,9 +35,12 @@ def load_or_create_splits(
     ratios: tuple[float, float],
     seed: int,
 ) -> tuple[list[int], list[int]]:
-    """Return (train, val). Existing files are used as they are, so every stage
-    sees the same split and a hand-written one is respected. A split made here
-    records its settings and is not reused with others."""
+    """Return (train, val), making and keeping the split.
+
+    Existing files are used as they are, so every stage sees the same split and a
+    hand-written one is respected. A split made here records its settings and is
+    not reused with others.
+    """
     files = (paths.split_file("train"), paths.split_file("val"))
     record = paths.split_record
     directory = paths.splits_dir

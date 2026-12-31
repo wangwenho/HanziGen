@@ -1,11 +1,12 @@
 [project]
 name = "hanzigen"
-version = "2.0.0.dev0"
-description = "Fill in the missing Chinese characters of a font"
+version = "2.0.0"
+description = "Chinese font generation and completion system"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-keywords = ["chinese-fonts", "font-generation", "latent-diffusion", "vq-vae"]
+authors = [{ name = "Wen-Ho Wang" }]
+keywords = ["chinese-font", "font-generation", "latent-diffusion", "deep-learning", "pytorch"]
 requires-python = ">=3.14"
 dependencies = [
     "torch>=2.14.1",
@@ -27,6 +28,8 @@ dependencies = [
 
 [project.urls]
 Repository = "https://github.com/wangwenho/HanziGen"
+Changelog = "https://github.com/wangwenho/HanziGen/blob/main/CHANGELOG.md"
+Issues = "https://github.com/wangwenho/HanziGen/issues"
 Paper = "https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402"
 
 [project.scripts]
@@ -83,6 +86,10 @@ explicit = true
 # Not ".": the tracking folder mlflow/ would pass for the mlflow package.
 [tool.ruff]
 src = ["src"]
+
+# Docstrings: a one-line summary, then a blank line before any detail.
+[tool.ruff.lint]
+extend-select = ["D100", "D205", "D212", "D415"]
 
 [tool.pytest]
 testpaths = ["tests"]

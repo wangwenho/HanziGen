@@ -108,8 +108,10 @@ def draw_box(pen, box: Box | None) -> None:
 
 
 def make_cid_keyed(path: Path) -> None:
-    """Turn a CFF font into one like the CJK fonts of Noto: glyphs are numbered,
-    with a font dictionary each."""
+    """Turn a CFF font into one like the CJK fonts of Noto.
+
+    Glyphs are numbered, with a font dictionary each.
+    """
     font = TTFont(path)
     cff: Any = font["CFF "].cff
     top = cff[cff.fontNames[0]]
@@ -208,9 +210,11 @@ def share_a_glyph(path: Path, codepoint: int, other: int) -> None:
 
 @pytest.fixture
 def make_font(tmp_path: Path) -> MakeFont:
-    """Build a font mapping code points to rectangles (None for an empty glyph):
-    a TTF, an OTF, or a CID-keyed OTF. It is the file returned, in a folder named
-    after it, or in `folder`."""
+    """Build a font of rectangles, and return its file.
+
+    `glyphs` maps code points to boxes (None for an empty glyph). `kind` is ttf,
+    otf or cid; the file is in a folder named after it, or in `folder`.
+    """
 
     def make(
         glyphs: dict[int, Box | None],

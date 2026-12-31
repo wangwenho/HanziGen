@@ -1,11 +1,11 @@
 """Callbacks of the training stages.
 
-With several GPUs every process runs each hook, so whatever writes a file does so
-on the first process only (`trainer.is_global_zero`). Nothing here may wait for
-the other processes: the others go on training while the first writes.
+With several GPUs every process runs each hook, so whatever writes a file does
+so on the first one only, and nothing may wait for the others.
 """
 
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -17,21 +17,25 @@ from lightning.pytorch.loggers import MLFlowLogger
 from hanzigen.dataset.pairs import GlyphBatch
 from hanzigen.seeds import derived_seed
 from hanzigen.terminal import Bar, say
-from hanzigen.training import console  # noqa: F401  (quietens Lightning)
+from hanzigen.training import quiet  # noqa: F401  (quietens Lightning)
 from hanzigen.training.grid import save_grid
 
 
 class FastMatmul(L.Callback):
-    """Trade a little precision for speed in float32 matrix products. Done here,
-    not before `fit`, because a process started by `fit` has its own settings."""
+    """Trade a little precision for faster float32 matrix products.
+
+    Done here, not before `fit`: a process started by `fit` has its own settings.
+    """
 
     def setup(self, trainer: L.Trainer, pl_module: L.LightningModule, stage: str):
         torch.set_float32_matmul_precision("high")
 
 
 class SeedEachEpoch(L.Callback):
-    """Seed the noise of each epoch by itself: a checkpoint does not keep the
-    state of the random generators."""
+    """Seed the noise of each epoch by itself.
+
+    A checkpoint does not keep the state of the random generators.
+    """
 
     def __init__(self, seed: int):
         self.seed = seed
@@ -42,8 +46,10 @@ class SeedEachEpoch(L.Callback):
 
 
 class EpochReport(L.Callback):
-    """A line per epoch, and in a terminal a bar for the one under way. With
-    `score_every`, the line of a scored epoch has its LPIPS."""
+    """A line per epoch, and in a terminal a bar for the current one.
+
+    With `score_every`, the line of a scored epoch has its LPIPS.
+    """
 
     def __init__(self, step: str, score_every: int | None = None):
         self.step = step
@@ -74,6 +80,16 @@ class EpochReport(L.Callback):
     def on_validation_start(self, trainer: L.Trainer, pl_module: L.LightningModule):
         if self.bar:
             self.bar.describe(f"{self._epoch(trainer)} validating")
+
+    def scoring(self, trainer: L.Trainer, batches: int) -> Callable[[], None]:
+        """Show the score being computed.
+
+        Call the result after each of its `batches`.
+        """
+        if not self.bar:  # not the first process
+            return lambda: None
+        self.bar.restart(batches, f"{self._epoch(trainer)} scoring")
+        return self.bar.advance
 
     def on_train_epoch_end(self, trainer: L.Trainer, pl_module: L.LightningModule):
         self._close()
@@ -137,8 +153,10 @@ class StopOnDivergence(L.Callback):
 
 
 class BestCheckpoint(ModelCheckpoint):
-    """Keep `best.ckpt`, the checkpoint of the epoch with the lowest `metric`.
-    The exported model is made from it."""
+    """Keep `best.ckpt`, the epoch with the lowest `metric`.
+
+    The exported model is made from it.
+    """
 
     def __init__(self, metric: str, directory: Path):
         super().__init__(

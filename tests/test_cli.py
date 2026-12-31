@@ -1,3 +1,5 @@
+"""The command line."""
+
 import socket
 from pathlib import Path
 
@@ -44,8 +46,8 @@ def test_yaml_kept_without_flags(config_path: Path) -> None:
 
 
 def test_commands_without_a_config() -> None:
-    assert parse_args(["ui"]) == ("ui", 5000)
-    assert parse_args(["ui", "--port", "8000"]) == ("ui", 8000)
+    assert parse_args(["mlflow"]) == ("mlflow", 5000)
+    assert parse_args(["mlflow", "--port", "8000"]) == ("mlflow", 8000)
     assert parse_args(["init", "--config", "a.yaml"]) == ("init", Path("a.yaml"))
 
 
@@ -60,9 +62,9 @@ def test_ctrl_c_ends_quietly(
     def interrupted(_: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setitem(COMMANDS, "ui", app.Command("", interrupted))
+    monkeypatch.setitem(COMMANDS, "mlflow", app.Command("", interrupted))
 
-    assert main(["ui"]) == 130
+    assert main(["mlflow"]) == 130
     assert "interrupted" in capsys.readouterr().err
 
 
@@ -82,12 +84,12 @@ def test_commands_run_in_the_project_folder_only(
     monkeypatch.undo()
     monkeypatch.chdir(tmp_path)
 
-    assert run_and_exit(["ui"]) == 2
+    assert run_and_exit(["mlflow"]) == 2
     assert f"cd {app.PROJECT_DIR}" in capsys.readouterr().err
     assert run_and_exit(["train-ldm", "--help"]) == 0
 
     monkeypatch.chdir(app.PROJECT_DIR)
-    assert parse_args(["ui"]) == ("ui", 5000)
+    assert parse_args(["mlflow"]) == ("mlflow", 5000)
 
 
 def test_command_help_lists_flags(capsys: pytest.CaptureFixture[str]) -> None:
@@ -107,7 +109,7 @@ def test_command_help_lists_flags(capsys: pytest.CaptureFixture[str]) -> None:
         (["analyze"], "--config is required"),
         (["init"], "--config"),
         (["analyze", "--config", "nope.yaml"], "cannot load nope.yaml"),
-        (["ui", "--nope"], "unrecognized arguments"),
+        (["mlflow", "--nope"], "Unrecognized options"),
     ],
 )
 def test_bad_command_line(
@@ -181,12 +183,37 @@ def test_the_font_of_the_template_has_to_be_set(
     assert "set font.target in my-project.yaml" in capsys.readouterr().err
 
 
-def test_ui_refuses_a_port_in_use(capsys: pytest.CaptureFixture[str]) -> None:
+def test_mlflow_refuses_a_port_in_use(capsys: pytest.CaptureFixture[str]) -> None:
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
         server.listen()
         port = server.getsockname()[1]
 
-        assert main(["ui", "--port", str(port)]) == 1
+        assert main(["mlflow", "--port", str(port)]) == 1
 
     assert "in use" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("command", "shown", "hidden"),
+    [
+        ("analyze", "--generate.seed", "--ldm."),
+        ("vectorize", "--vectorize.", "--font."),
+    ],
+)
+def test_help_lists_only_what_a_command_reads(
+    command: str, shown: str, hidden: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_and_exit([command, "--help"]) == 0
+
+    output = capsys.readouterr().out
+    assert shown in output and hidden not in output
+
+
+def test_a_rule_across_sections_holds_for_flags(
+    config_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["train-ldm", "--config", str(config_path), "--ldm.train-timesteps", "20"]
+
+    assert run_and_exit(argv) == 2
+    assert "ldm.sample_steps is 50" in capsys.readouterr().err

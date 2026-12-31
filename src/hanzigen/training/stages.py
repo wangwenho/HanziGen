@@ -1,4 +1,4 @@
-"""Assemble the data, model and trainer of each stage."""
+"""Data, model and trainer of each stage."""
 
 import math
 from typing import Any
@@ -6,10 +6,7 @@ from typing import Any
 import lightning as L
 import torch
 from lightning.pytorch.callbacks import ModelCheckpoint
-from lightning.pytorch.loggers import MLFlowLogger
 from lightning.pytorch.trainer.states import TrainerStatus
-from mlflow import MlflowClient
-from mlflow.exceptions import MlflowException
 from torch.utils.data import DataLoader, default_collate
 
 from hanzigen import hardware
@@ -17,7 +14,6 @@ from hanzigen.config import Config, TrainConfig
 from hanzigen.dataset.datamodule import GlyphDataModule
 from hanzigen.dataset.pairs import GlyphPairDataset
 from hanzigen.dataset.split import load_or_create_splits
-from hanzigen.files import read_json
 from hanzigen.fonts.coverage import drawable_han, training_codepoints
 from hanzigen.fonts.jigmo import ensure_reference
 from hanzigen.fonts.render import GlyphRenderer
@@ -29,7 +25,7 @@ from hanzigen.models.factory import (
     load_vqvae,
 )
 from hanzigen.models.latent import LatentStats, measure_stats
-from hanzigen.paths import MLFLOW_ARTIFACTS, MLFLOW_URI, RunPaths, StagePaths
+from hanzigen.paths import RunPaths, StagePaths
 from hanzigen.records import (
     SHARED,
     check_record,
@@ -39,6 +35,7 @@ from hanzigen.records import (
     vqvae_fingerprint,
 )
 from hanzigen.terminal import done, say, track, warn
+from hanzigen.tracking import start_logging
 from hanzigen.training.callbacks import (
     BestCheckpoint,
     EpochReport,
@@ -79,6 +76,7 @@ def train_vqvae(config: Config) -> None:
     batches = track("vqvae", loader, len(loader), "measuring latents")
     stats = measure_stats(vqvae, (batch["target"] for batch in batches))
     stats.save(stage.latent)
+    say("vqvae", f"latent shift {stats.shift:.4f}, scale {stats.scale:.4f}")
     _finish(record, stage, "vqvae", best)
 
 
@@ -130,8 +128,11 @@ def train_ldm(config: Config) -> None:
 
 
 def _already_trained(record: dict[str, Any], stage: StagePaths, name: str) -> bool:
-    """True if there is nothing left to do. Raises if the folder holds a training
-    with other settings, so nothing is ever overwritten."""
+    """True if there is nothing left to do.
+
+    Raises if the folder holds a training with other settings, so nothing is ever
+    overwritten.
+    """
     for path in (stage.finished, stage.checkpoint):
         if not path.is_file():
             continue
@@ -165,11 +166,8 @@ def _load_data(
     train_set, val_set = load_or_create_splits(
         paths, codepoints, data.split_ratios, data.split_seed
     )
-    say(
-        step,
-        f"{hardware.describe(config.hardware)}: {len(train_set):,} characters to "
-        f"train on, {len(val_set):,} to validate",
-    )
+    say(step, f"on {hardware.describe(config.hardware, training=True)}")
+    say(step, f"{len(train_set):,} to train on, {len(val_set):,} to validate")
 
     target_renderer = GlyphRenderer(target, data.image_size, data.padding)
     reference_renderer = GlyphRenderer(reference, data.image_size, data.padding)
@@ -203,8 +201,8 @@ def _fit(
 ) -> str:
     """Train, make `model/` from the best epoch, and say which one that was."""
     resume = stage.checkpoint.is_file()
-    logger = _start_logging(config.name, record, stage, resume)
-    say(report.step, f"previews in {stage.previews}, curves: uv run hanzigen ui")
+    logger = start_logging(config.name, record, stage, resume)
+    say(report.step, f"previews in {stage.previews}, curves: uv run hanzigen mlflow")
     trainer = L.Trainer(
         **hardware.trainer_options(config.hardware),
         max_epochs=train.epochs,
@@ -278,29 +276,3 @@ def _export_best(
     epoch = checkpoint["epoch"] + 1
     name = metric.replace("/", " ")
     return f"best {name} {score:.4f} at epoch {epoch} of {epochs}"
-
-
-def _start_logging(
-    name: str, record: dict[str, Any], stage: StagePaths, resume: bool
-) -> MLFlowLogger:
-    """Log to the experiment `name`, in a run named after the stage, and save the
-    record of the training that starts. A training that continues keeps its run."""
-    MLFLOW_ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    run_id = read_json(stage.started).get("mlflow_run_id") if resume else None
-    if run_id is not None:
-        try:
-            MlflowClient(MLFLOW_URI).get_run(run_id)
-        except MlflowException:  # the tracking folder was deleted
-            run_id = None
-    logger = MLFlowLogger(
-        experiment_name=name,
-        run_name=stage.folder.name,
-        run_id=run_id,
-        tracking_uri=MLFLOW_URI,
-        artifact_location=MLFLOW_ARTIFACTS.resolve().as_uri(),
-    )
-    # A run that continues has them already, and MLflow refuses to change one.
-    if run_id is None:
-        logger.log_hyperparams(record)
-    save_record(record | {"mlflow_run_id": logger.run_id}, stage.started)
-    return logger

@@ -4,18 +4,19 @@ message: |-
   and its paper as described in the preferred-citation below.
 title: "HanziGen"
 abstract: >-
-  HanziGen is a deep-learning-based Chinese font generation and completion
-  system. It combines a VQ-VAE with a latent diffusion model (LDM) to
-  synthesize missing glyphs in a target font style conditioned on reference glyphs.
+  HanziGen is a Chinese font generation and completion system. It learns the
+  style of a font with a VQ-VAE and a latent diffusion model (LDM), draws the
+  characters the font is missing from the glyphs of a reference font, and adds
+  them to a copy of the font.
 keywords:
-  - chinese-font-generation
-  - font-completion
-  - latent-diffusion-model
-  - vq-vae
+  - chinese-font
+  - font-generation
+  - latent-diffusion
   - deep-learning
+  - pytorch
 license: Apache-2.0
-version: 1.3.0
-date-released: 2026-09-10
+version: 2.0.0
+# date-released: 2027-01-DD
 authors:
   - family-names: Wang
     given-names: Wen-Ho
@@ -38,6 +39,12 @@ preferred-citation:
     location: Taoyuan, Taiwan
     date-start: 2026-07-01
     date-end: 2026-07-03
+  keywords:
+    - Chinese font generation
+    - Font style transfer
+    - Latent diffusion models
+    - VQ-VAE
+    - Structure-aware synthesis
   publisher:
     name: IEEE
   pages: "915-916"

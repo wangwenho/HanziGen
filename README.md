@@ -4,22 +4,37 @@
 
 # 字生字：漢字字型生成與補全系統
 
-![Release](https://img.shields.io/github/v/release/wangwenho/HanziGen?style=for-the-badge&labelColor=6A5C4D&color=edebe5)
-[![ICCE-Taiwan 2026](https://img.shields.io/static/v1?style=for-the-badge&label=ICCE-Taiwan%202026&message=Published&labelColor=6A5C4D&color=edebe5)](https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402)
-![License](https://img.shields.io/github/license/wangwenho/HanziGen?style=for-the-badge&labelColor=6A5C4D&color=edebe5)
+![Release](https://img.shields.io/github/v/release/wangwenho/HanziGen?style=for-the-badge&labelColor=C1B8AA&color=edebe5)
+[![ICCE-Taiwan 2026](https://img.shields.io/static/v1?style=for-the-badge&label=ICCE-Taiwan%202026&message=Published&labelColor=C1B8AA&color=edebe5)](https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402)
+![License](https://img.shields.io/github/license/wangwenho/HanziGen?style=for-the-badge&labelColor=C1B8AA&color=edebe5)
 
 </div>
 
 字生字（HanziGen）是一套基於深度學習的漢字生成系統，整合了字型分析、模型訓練、缺字生成到字型封裝的完整流程，以協助設計師加速字型開發與補全。其核心方法發表於 2026 IEEE ICCE-Taiwan 論文：[HanziGen: Supervised High-Fidelity Chinese Font Generation via Latent Diffusion Models](https://doi.org/10.1109/ICCE-Taiwan71481.2026.11652402)。
 
-> [!IMPORTANT]
-> v2 沿用了論文方法，並調整了模型設定與使用介面，詳細變更請參考 [GitHub Releases](https://github.com/wangwenho/HanziGen/releases) 或[更新日誌](./CHANGELOG.md)。若想重現論文結果，請改用 [v1.3.0](https://github.com/wangwenho/HanziGen/tree/v1.3.0)。
+---
 
-![pipeline](./assets/pipeline.svg)
+## 🖼️ 生成樣本
+
+下圖為三種風格目標字型的生成結果，每組由上至下依序為參考字形、生成字形與目標字形（目標字型未收錄的字以虛線叉號標示）。
+
+<!-- TODO: 樣本圖與限制圖目前是 v1.3.0 的結果，發佈前重繪 -->
+
+![samples](./assets/samples-1.svg)
+
+![samples](./assets/samples-2.svg)
 
 ---
 
-## 🏗️ 方法概述
+## ⚠️ 生成限制
+
+筆畫繁複或結構特殊的漢字可能出現筆畫斷裂、變形或結構錯誤（如下圖），正式使用前建議逐字檢查。目前僅支援漢字，不含假名、拉丁字母與符號。
+
+![fail_cases](./assets/limitations.svg)
+
+---
+
+## 🔬 方法概述
 
 本專案採用潛在擴散模型（Latent Diffusion Model, LDM）生成字形：從**目標字型**（待補字型）學習風格，並由**參考字型**提供字形結構，藉此生成風格一致的缺字。
 
@@ -51,21 +66,14 @@ $$
 
 ---
 
-## ✨ 生成樣本
-
-下圖為三種風格目標字型的生成結果，每組由上至下依序為參考字形、生成字形與目標字形（目標字型未收錄的字以虛線叉號標示）。
-
-<!-- TODO: 樣本圖與限制圖目前是 v1.3.0 的結果，發佈前重繪 -->
-
-![samples](./assets/samples-1.svg)
-
-![samples](./assets/samples-2.svg)
-
----
-
 ## 🚀 使用說明
 
+> [!IMPORTANT]
+> v2 沿用了論文方法，並調整了模型設定與使用介面，詳細變更請參考 [GitHub Releases](https://github.com/wangwenho/HanziGen/releases) 或[更新日誌](./CHANGELOG.md)。若想重現論文結果，請改用 [v1.3.0](https://github.com/wangwenho/HanziGen/tree/v1.3.0)。
+
 本專案不提供預訓練權重，每套目標字型皆須自行準備並訓練專屬模型，參考字型則會自動下載。各步驟的範例輸出僅示意格式，實際數字依字型與設定而異。
+
+![pipeline](./assets/pipeline.svg)
 
 ### 1. 建置環境
 
@@ -129,9 +137,9 @@ uv run hanzigen init --config configs/my-project.yaml
 <summary>範例輸出</summary>
 
 ```
-init       wrote configs/my-project.yaml
+init       done -> configs/my-project.yaml
 jigmo      downloading to data/fonts/jigmo
-jigmo      ready in data/fonts/jigmo
+jigmo      done -> data/fonts/jigmo
 init       next: set font.target in configs/my-project.yaml, then uv run hanzigen analyze --config configs/my-project.yaml
 ```
 
@@ -222,8 +230,8 @@ analyze    reference Jigmo.ttf, Jigmo2.ttf, Jigmo3.ttf: 102,998 Chinese characte
 │ unicode/core2020/all.txt       │   4,429 │  16,291 │    21% │    20,720 │         0 │      100% │
 ╰────────────────────────────────┴─────────┴─────────┴────────┴───────────┴───────────┴───────────╯
 analyze    generate.charsets (data/charsets/unicode/core2020/all.txt): 20,720 characters, 16,291 to draw
-analyze    next: to draw others, put data/charsets/<charset> in generate.charsets
 analyze    done -> outputs/my-project/analyze
+analyze    next: to draw others, put data/charsets/<charset> in generate.charsets
 ```
 
 </details>
@@ -232,7 +240,7 @@ analyze    done -> outputs/my-project/analyze
 
 ### 5. 訓練 VQ-VAE
 
-此步驟將訓練 VQ-VAE，使其能壓縮與還原字形影像。訓練期間可另開終端機執行 `uv run hanzigen ui`，於 <http://127.0.0.1:5000> 檢視損失曲線與預覽圖（步驟 6 亦同）。
+此步驟將訓練 VQ-VAE，使其能壓縮與還原字形影像。訓練期間可另開終端機執行 `uv run hanzigen mlflow`，於 <http://127.0.0.1:5000> 檢視損失曲線與預覽圖（步驟 6 亦同）。
 
 訓練開始後，`data` 及該階段的訓練參數即固定（`preview_every` 與 `score_batch_size` 除外）。如需修改，請另建設定檔。
 
@@ -266,8 +274,12 @@ uv run hanzigen train-vqvae --config configs/my-project.yaml
 <summary>範例輸出</summary>
 
 ```
+vqvae      on NVIDIA GeForce RTX 3090
+vqvae      3,550 to train on, 887 to validate
+vqvae      previews in outputs/my-project/vqvae/previews, curves: uv run hanzigen mlflow
 vqvae      1/2  loss 1.6841  val 0.0133  1m20s
 vqvae      2/2  loss 0.0093  val 0.0078  1m13s
+vqvae      latent shift 0.1113, scale 2.8126
 vqvae      done -> outputs/my-project/vqvae/model  (best val loss 0.0078 at epoch 2 of 2)
 ```
 
@@ -333,6 +345,9 @@ uv run hanzigen train-ldm --config configs/my-project.yaml
 <summary>範例輸出</summary>
 
 ```
+ldm        on NVIDIA GeForce RTX 3090
+ldm        3,550 to train on, 887 to validate
+ldm        previews in outputs/my-project/ldm/previews, curves: uv run hanzigen mlflow
 ldm        1/2  loss 0.1220  val 0.0632  0m30s
 ldm        2/2  loss 0.0534  val 0.0498  lpips 0.3236  1m28s
 ldm        done -> outputs/my-project/ldm/model  (best val lpips 0.3236 at epoch 2 of 2)
@@ -342,7 +357,7 @@ ldm        done -> outputs/my-project/ldm/model  (best val lpips 0.3236 at epoch
 
 ---
 
-### 7. 評估模型
+### 7. 評估品質
 
 此步驟將生成全部驗證字與相同數量的訓練字，並與原字比對計算 PSNR、SSIM、LPIPS 與 FID，作為模型品質依據。兩組分數差距越大，代表模型對未見過的字表現越差。
 
@@ -371,7 +386,8 @@ uv run hanzigen evaluate --config configs/my-project.yaml
 <summary>範例輸出</summary>
 
 ```
-evaluate   887 validation and 887 training glyphs on NVIDIA GeForce RTX 3090
+evaluate   on NVIDIA GeForce RTX 3090
+evaluate   887 validation and 887 training glyphs
 evaluate   val    LPIPS 0.0912  PSNR 15.34  SSIM 0.8910  FID 5.16
 evaluate   train  LPIPS 0.0198  PSNR 24.61  SSIM 0.9635  FID 1.36
 evaluate   warning: FID from fewer glyphs than the 2048 features: compare it only on the same number of glyphs
@@ -412,7 +428,7 @@ uv run hanzigen generate --config configs/my-project.yaml
 
 ```
 generate   76 to draw, 0 already there
-generate   drawing on NVIDIA GeForce RTX 3090
+generate   on NVIDIA GeForce RTX 3090
 generate   done -> outputs/my-project/generate
 generate   next: to redraw a glyph, change generate.seed and delete its PNG in outputs/my-project/generate
 ```
@@ -500,7 +516,7 @@ package    next: check the license of the original font before sharing the new o
 首次使用建議逐步執行，以確認各步驟的結果。熟悉流程後，完成步驟 1 至 4，即可用下列指令依序執行步驟 5 至 10。
 
 ```bash
-uv run hanzigen run --config configs/my-project.yaml
+uv run hanzigen build --config configs/my-project.yaml
 ```
 
 > [!TIP]
@@ -530,15 +546,7 @@ outputs/my-project/
 
 ---
 
-## ⚠️ 模型限制
-
-筆畫繁複或結構特殊的漢字可能出現筆畫斷裂、變形或結構錯誤（如下圖），正式使用前建議逐字檢查。目前僅支援漢字，不含假名、拉丁字母與符號。
-
-![fail_cases](./assets/limitations.svg)
-
----
-
-## 📚 參考文獻
+## 📚 參考資料
 
 本專案開發期間參考下列學術論文；欲進一步認識字型，可參閱延伸閱讀。
 
@@ -560,7 +568,7 @@ outputs/my-project/
 
 ---
 
-## 🙏 特別感謝
+## 🙏 致謝名單
 
 本專案的完成仰賴開源社群與創作者的貢獻，特此致謝。
 
@@ -580,7 +588,7 @@ outputs/my-project/
 
 ---
 
-## 📖 專案引用
+## 🎓 論文引用
 
 若本專案有助於您的研究，歡迎引用本論文：
 

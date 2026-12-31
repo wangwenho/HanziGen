@@ -1,7 +1,7 @@
-"""What Lightning prints during a training: its warnings, not its notices.
+"""Lightning prints its warnings, not its notices.
 
-Importing this module sets it. The processes of a training on several GPUs
-import it too, when they receive the callbacks.
+Importing this module sets it, also in the processes of a training on several
+GPUs.
 """
 
 import logging

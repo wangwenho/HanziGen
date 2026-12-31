@@ -24,8 +24,10 @@ def find_font_files(path: Path) -> list[Path]:
 
 
 def open_target(path: Path) -> FontStack:
-    """The font to complete: the one file in its folder, or its volumes, which
-    hold different characters. Of two weights only one would be learned."""
+    """The font to complete: one file, or all the volumes of one font.
+
+    Of two weights only one would be learned, so they are refused.
+    """
     fonts = FontStack(path)
     if variants := fonts.variants():
         raise ValueError(
@@ -63,8 +65,6 @@ class Glyph:
 
 @dataclass(frozen=True)
 class _Face:
-    """One opened font file."""
-
     cmap: dict[int, str]
     glyph_set: Any
     hmtx: Any
@@ -103,8 +103,10 @@ class FontStack:
         return self._faces
 
     def variants(self) -> tuple[str, str] | None:
-        """Two files that share most of their Chinese characters, such as two
-        weights of a family: volumes of one font share next to none."""
+        """Two files that share most of their Chinese characters, if any.
+
+        Such as two weights of a family: volumes of one font share next to none.
+        """
         seen: list[tuple[str, set[int]]] = []
         for path, face in zip(self.paths, self._open_faces(), strict=True):
             han = face.cmap.keys() & han_codepoints()

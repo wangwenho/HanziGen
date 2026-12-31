@@ -1,3 +1,5 @@
+"""The data loaders of a training."""
+
 from collections.abc import Callable, Iterator
 
 import lightning as L
@@ -54,8 +56,11 @@ class GlyphDataModule(L.LightningDataModule):
         return default_collate([self.val[i] for i in range(min(count, len(self.val)))])
 
     def _epoch(self) -> int:
-        """The epoch whose order is drawn. Not `current_epoch`: a training that
-        continues fetches its first batch before that is restored."""
+        """The epoch whose order is drawn.
+
+        Not `current_epoch`: a training that continues fetches its first batch before
+        that is restored.
+        """
         trainer = getattr(self, "trainer", None)
         return (
             0 if trainer is None else trainer.fit_loop.epoch_progress.current.processed

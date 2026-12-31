@@ -1,9 +1,7 @@
-"""What the program prints: a line per event, which starts with its step, and one
-style of progress bar. A bar can only redraw itself in a terminal: in a pipe or
-a log file, long work prints a line every half minute instead.
+"""Terminal output: a line per event, and one style of progress bar.
 
-Only the step and the words `warning`, `done` and `error` have a colour, which
-rich leaves out without a terminal or with NO_COLOR.
+Without a terminal there is no bar: long work prints a line every half minute.
+Colours go without a terminal or with NO_COLOR.
 """
 
 import io
@@ -75,8 +73,11 @@ def _print(
 
 
 class Bar:
-    """The progress of `total` things, or of an unknown number. `counts` shows how
-    many in the lines of a log, and `heartbeat` whether there are any."""
+    """The progress of `total` things, or of an unknown number.
+
+    `counts` shows how many in the lines of a log, and `heartbeat` whether there
+    are any.
+    """
 
     def __init__(
         self,
@@ -128,6 +129,13 @@ class Bar:
             left = spent * (self.total - self.done) / self.done
             parts.append(f"{timedelta(seconds=round(left))} left")
         return "  ".join(parts)
+
+    def restart(self, total: int, note: str) -> None:
+        """Count again from zero, for the next part of the same work."""
+        self.total, self.done = total, 0
+        self._started = time.monotonic()
+        if self._bar:
+            self._bar.reset(self._task, total=total, description=note)
 
     def describe(self, note: str) -> None:
         if self._bar:

@@ -1,4 +1,4 @@
-"""Fill in the missing Chinese characters of a font."""
+"""Chinese font generation and completion system."""
 
 import os
 

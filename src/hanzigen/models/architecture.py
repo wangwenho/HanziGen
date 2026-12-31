@@ -1,7 +1,7 @@
-"""The diffusers JSON that describes each model, in `architectures/`.
+"""The diffusers JSON of each model, in `architectures/`.
 
-Not a setting: to try another architecture, edit the file. What a model was
-trained with is recorded with it, so it is never continued with another one.
+Not a setting: to try another architecture, edit the file. A model records
+what it was trained with, so it is never continued with another one.
 """
 
 import json
@@ -22,8 +22,11 @@ def read_architecture(kind: str) -> dict[str, Any]:
 
 
 def size_step() -> int:
-    """`data.image_size` has to be a multiple of this: the VQ-VAE halves the image
-    once between each two of its blocks, and the U-Net halves the latent again."""
+    """What `data.image_size` has to be a multiple of.
+
+    The VQ-VAE halves the image between each two of its blocks, and the U-Net
+    halves the latent again.
+    """
     return math.prod(
         2 ** (len(read_architecture(kind)["down_block_types"]) - 1)
         for kind in ("vqvae", "ldm")

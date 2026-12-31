@@ -1,8 +1,7 @@
-"""Render glyphs relative to their em box.
+"""Glyph images, rendered relative to the em box.
 
 All glyphs of a font share one scale and baseline, so their relative size and
-position survive, and generated images can be mapped back to font units. The
-canvas is the em box plus `padding` on each side.
+position survive, and generated images can be mapped back to font units.
 """
 
 import math
@@ -16,9 +15,11 @@ from hanzigen.fonts.stack import FontStack, Glyph
 
 
 class GlyphRenderer:
-    """Draws glyphs of `fonts` on square canvases of `image_size` pixels. A glyph
-    is centred horizontally on its advance width and vertically on the middle of
-    the ascender and descender of its font."""
+    """Draws glyphs of `fonts` on square canvases.
+
+    A glyph is centred horizontally on its advance width and vertically on the
+    middle of the ascender and descender of its font.
+    """
 
     def __init__(self, fonts: FontStack, image_size: int, padding: float) -> None:
         self.fonts = fonts
@@ -44,8 +45,10 @@ class GlyphRenderer:
         return max(0.0, reach / glyph.metrics.units_per_em - 0.5)
 
     def find_clipped(self, codepoints: Iterable[int]) -> tuple[list[int], float]:
-        """Return the clipped code points, and the padding (rounded up to 0.01)
-        that would fit all of them."""
+        """Return the clipped code points and the padding that fits all.
+
+        The padding is rounded up to 0.01.
+        """
         clipped, widest = [], 0.0
         for codepoint in codepoints:
             glyph = self.fonts.glyph(codepoint)

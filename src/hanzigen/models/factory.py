@@ -12,7 +12,6 @@ from hanzigen.models.architecture import read_architecture
 
 
 def build_vqvae(commitment_cost: float) -> VQModel:
-    """A new VQ-VAE."""
     return _fix_quantizer(VQModel(**read_architecture("vqvae")), commitment_cost)
 
 
@@ -24,18 +23,20 @@ def load_vqvae(directory: Path) -> VQModel:
 
 
 def save_memory_in_training(model: VQModel | UNet2DModel) -> None:
-    """Recompute activations in the backward pass instead of keeping them: less
-    GPU memory, for more time, and the same gradients. diffusers supports it in
-    the encoder and decoder of a VQModel but does not declare it there. It adds
-    functions to the model that cannot be pickled, so a training that starts
-    processes calls this inside each."""
+    """Recompute activations in the backward pass: less memory, more time.
+
+    diffusers supports it in a VQModel but does not declare it there. It adds
+    functions that cannot be pickled, so each training process calls this itself.
+    """
     model._supports_gradient_checkpointing = True
     model.enable_gradient_checkpointing()
 
 
 def build_unet(latent_channels: int) -> UNet2DModel:
-    """The input is the noisy latent concatenated with the reference latent, so
-    the channels follow from the VQ-VAE."""
+    """A new U-Net, with channels that follow from the VQ-VAE.
+
+    Its input is the noisy latent concatenated with the reference latent.
+    """
     return UNet2DModel(
         **read_architecture("ldm"),
         in_channels=2 * latent_channels,
@@ -46,8 +47,10 @@ def build_unet(latent_channels: int) -> UNet2DModel:
 def build_scheduler(
     timesteps: int, beta_start: float, beta_end: float
 ) -> DDIMScheduler:
-    """Noise per step along a sigmoid, like the `sigmoid` schedule of diffusers'
-    DDPM scheduler, which DDIM lacks."""
+    """DDIM with noise per step along a sigmoid.
+
+    Like the `sigmoid` schedule of diffusers' DDPM scheduler, which DDIM lacks.
+    """
     betas = torch.sigmoid(torch.linspace(-6, 6, timesteps)) * (beta_end - beta_start)
     return DDIMScheduler(trained_betas=(betas + beta_start).tolist(), clip_sample=False)
 

@@ -1,9 +1,9 @@
 """Stage 2: learn to draw the target glyph, guided by the reference glyph."""
 
 import itertools
-from collections.abc import Iterable
+from collections.abc import Callable, Sized
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import lightning as L
 import torch
@@ -12,6 +12,7 @@ from diffusers.models.unets.unet_2d import UNet2DModel
 from diffusers.schedulers.scheduling_ddim import DDIMScheduler
 from lightning.pytorch.utilities.types import OptimizerLRScheduler
 from torch.nn.functional import mse_loss
+from torch.utils.data import DataLoader
 
 from hanzigen import metrics
 from hanzigen.dataset.pairs import GlyphBatch
@@ -19,6 +20,7 @@ from hanzigen.models import latent
 from hanzigen.models.diffusion import sample
 from hanzigen.models.factory import save_memory_in_training
 from hanzigen.seeds import SCORE_SEED
+from hanzigen.training.callbacks import EpochReport
 from hanzigen.training.optim import adam_with_cosine_decay
 
 
@@ -33,7 +35,7 @@ class LDMModule(L.LightningModule):
         unet: UNet2DModel,
         scheduler: DDIMScheduler,
         stats: latent.LatentStats,
-        eval_batches: Iterable[GlyphBatch],
+        eval_batches: DataLoader,
         lr: float,
         min_lr: float,
         epochs: int,
@@ -68,14 +70,12 @@ class LDMModule(L.LightningModule):
             self.unet.compile()  # in place, so the names of the weights stay
 
     def encode(self, images: torch.Tensor) -> torch.Tensor:
-        return (
-            latent.encode(self.vqvae, images) - self.latent_shift
-        ) * self.latent_scale
+        latents = latent.encode(self.vqvae, images)
+        return latent.normalize(latents, self.latent_shift, self.latent_scale)
 
     def decode(self, latents: torch.Tensor) -> torch.Tensor:
-        return latent.decode(
-            self.vqvae, latents / self.latent_scale + self.latent_shift
-        )
+        latents = latent.denormalize(latents, self.latent_shift, self.latent_scale)
+        return latent.decode(self.vqvae, latents)
 
     def training_step(self, batch: GlyphBatch, batch_idx: int) -> torch.Tensor:
         return self._step(batch, "train")
@@ -109,15 +109,24 @@ class LDMModule(L.LightningModule):
             return
         # Each process draws every world_size-th batch of the same glyphs; the
         # metric adds up what all of them saw when it is computed.
-        trainer = self.trainer
-        for batch in itertools.islice(
-            self.eval_batches, trainer.global_rank, None, trainer.world_size
-        ):
+        rank, processes = self.trainer.global_rank, self.trainer.world_size
+        advance = self._scoring_progress(
+            len(range(rank, len(cast("Sized", self.eval_batches)), processes))
+        )
+        for batch in itertools.islice(self.eval_batches, rank, None, processes):
             _, truth, generated = self.preview(batch)
             self.lpips.update(metrics.rgb(generated.clamp(-1, 1)), metrics.rgb(truth))
+            advance()
         score = self.lpips.compute()
         self.lpips.reset()
         self.log("val/lpips", score, sync_dist=True)
+
+    def _scoring_progress(self, batches: int) -> Callable[[], None]:
+        callbacks = cast("Any", self.trainer).callbacks
+        for callback in callbacks:
+            if isinstance(callback, EpochReport):
+                return callback.scoring(self.trainer, batches)
+        return lambda: None
 
     @torch.no_grad()
     def preview(self, batch: GlyphBatch) -> list[torch.Tensor]:

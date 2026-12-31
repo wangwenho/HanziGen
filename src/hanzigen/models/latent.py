@@ -1,8 +1,9 @@
 """The space the diffusion model works in.
 
-Latents are quantized VQ-VAE outputs, shifted and scaled to zero mean and unit
-variance. Diffusion adds unit-variance noise, so a latent with a much smaller
-spread would be drowned out (Rombach et al., 2022, appendix G).
+Latents are quantized VQ-VAE outputs, shifted and scaled so that those of the
+target glyphs have zero mean and unit variance. Diffusion adds unit-variance
+noise, which would drown out a much smaller spread (Rombach et al., 2022,
+appendix G). The reference latents, the condition, use the same numbers.
 """
 
 from collections.abc import Iterable
@@ -28,6 +29,19 @@ class LatentStats:
     @classmethod
     def load(cls, path: Path) -> LatentStats:
         return cls(**read_json(path))
+
+
+def normalize(
+    latents: torch.Tensor, shift: float | torch.Tensor, scale: float | torch.Tensor
+) -> torch.Tensor:
+    """From the space of the VQ-VAE to that of the diffusion."""
+    return (latents - shift) * scale
+
+
+def denormalize(
+    latents: torch.Tensor, shift: float | torch.Tensor, scale: float | torch.Tensor
+) -> torch.Tensor:
+    return latents / scale + shift
 
 
 @torch.no_grad()

@@ -71,8 +71,10 @@ def train_with_fork(config: str) -> int:
 
 
 def train_with_spawn(config: str) -> int:
-    """The strategy for GPUs. Its processes start from scratch, so nothing can be
-    patched in them: only the first stage, which needs no pretrained network."""
+    """Train the first stage with the strategy for GPUs.
+
+    Its processes start from scratch, so nothing can be patched in them.
+    """
     with (
         patch.object(app, "in_project_dir", lambda: True),
         tiny_models(),

@@ -35,6 +35,15 @@ def test_a_missing_accelerator_is_an_error(
         hardware.device(config)
 
 
+def test_only_training_names_every_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    machine(monkeypatch, cuda=True)
+    monkeypatch.setattr(torch.cuda, "get_device_name", "GPU {}".format)
+    several = HardwareConfig(devices=[0, 1])
+
+    assert hardware.describe(several, training=True) == "GPU 0, GPU 1"
+    assert hardware.describe(several) == "GPU 0"
+
+
 @pytest.mark.parametrize("wanted", ["mps", "cpu"])
 def test_without_cuda_there_is_one_process(
     monkeypatch: pytest.MonkeyPatch, wanted: str

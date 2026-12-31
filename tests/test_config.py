@@ -1,3 +1,5 @@
+"""Loading and checking settings."""
+
 from pathlib import Path
 
 import pytest
@@ -98,8 +100,7 @@ def test_the_template_has_no_comments() -> None:
 
 
 def test_every_setting_is_documented() -> None:
-    """The docstrings are the only documentation, shown by `--help`: one line for
-    each section and for each setting."""
+    """Each section and setting has one line, which `--help` shows."""
 
     def sections(model: type[Section]) -> dict[type[Section], list[str]]:
         found: dict[type[Section], list[str]] = {model: []}

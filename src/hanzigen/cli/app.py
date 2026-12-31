@@ -1,10 +1,7 @@
-"""The `hanzigen` command.
+"""The `hanzigen` command line.
 
-Every step takes `--config FILE`, and the file name is the name of its outputs.
-Precedence: command-line flags > YAML file > defaults in `config.py`.
-
-Every command runs in the HanziGen folder: the paths in a config, `data/`,
-`configs/`, `outputs/` and `mlflow/` are all relative to it.
+Precedence: flags > YAML file > defaults in `config.py`. Every command runs in
+the HanziGen folder, which the paths of a config are relative to.
 """
 
 import argparse
@@ -13,13 +10,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import tyro
 import yaml
+from pydantic import create_model
 
 from hanzigen.cli import commands
-from hanzigen.config import Config, load_config
+from hanzigen.config import Config, Section, load_config
 from hanzigen.terminal import fail
 
 # The checkout that holds this source file (src/hanzigen/cli/app.py).
@@ -34,8 +32,23 @@ def in_project_dir() -> bool:
 class Command:
     help: str
     run: Callable[..., object]
-    reads: str = ""
-    """The settings the command uses; empty for `init` and `ui`, which read none."""
+    reads: tuple[str, ...] = ()
+    """The sections of the config the command uses, which are its flags."""
+
+
+SECTIONS = tuple(name for name in Config.model_fields if name != "name")
+
+
+@dataclass(frozen=True)
+class _InitArgs:
+    config: Path
+    """The file to write, such as configs/my-project.yaml."""
+
+
+@dataclass(frozen=True)
+class _MLflowArgs:
+    port: int = 5000
+    """The port to serve on."""
 
 
 COMMANDS = {
@@ -43,40 +56,46 @@ COMMANDS = {
     "analyze": Command(
         "Find the characters the font is missing",
         commands.analyze,
-        reads="font, generate.charsets, generate.missing_only",
+        reads=("font", "generate"),
     ),
     "train-vqvae": Command(
         "Train the VQ-VAE (stage 1)",
         commands.train_vqvae,
-        reads="font, data, hardware, vqvae",
+        reads=("font", "data", "hardware", "vqvae"),
     ),
     "train-ldm": Command(
         "Train the latent diffusion model (stage 2)",
         commands.train_ldm,
-        reads="font, data, hardware, ldm",
+        reads=("font", "data", "hardware", "ldm"),
     ),
     "evaluate": Command(
         "Score the model on validation and training glyphs",
         commands.evaluate,
-        reads="font, data, hardware, ldm, evaluate",
+        reads=("font", "data", "hardware", "ldm", "evaluate"),
     ),
     "generate": Command(
         "Generate the glyphs of the charsets",
         commands.generate,
-        reads="font, data, hardware, ldm, generate",
+        reads=("font", "data", "hardware", "ldm", "generate"),
     ),
     "vectorize": Command(
         "Trace the generated glyphs into SVG outlines",
         commands.vectorize,
-        reads="hardware, vectorize",
+        reads=("hardware", "vectorize"),
     ),
     "package": Command(
         "Merge the new glyphs into the target font",
         commands.package,
-        reads="font, data, ldm, package",
+        reads=("font", "data", "ldm", "package"),
     ),
-    "run": Command("Run every step in order", commands.run, reads="everything"),
-    "ui": Command("Open the training curves in a browser", commands.ui),
+    "build": Command(
+        "Run every step, from training to the new font",
+        commands.build,
+        reads=SECTIONS,
+    ),
+    "mlflow": Command(
+        "Open the MLflow UI: training curves and previews", commands.mlflow
+    ),
 }
 
 
@@ -89,43 +108,47 @@ class _Parser(argparse.ArgumentParser):
 
 
 def parse_args(argv: Sequence[str] | None = None) -> tuple[str, Config | Path | int]:
-    """Return the command and its argument: the config of a step, the file `init`
-    writes, or the port of `ui`. Exits with a message if something is invalid."""
-    # argparse reads the command and --config; the other flags are left for tyro.
-    parser = _Parser(prog="hanzigen", allow_abbrev=False, suggest_on_error=True)
+    """Return the command and its argument, or exit with a message.
+
+    The argument is the config of a step, the file `init` writes, or the port of
+    `mlflow`.
+    """
+    # argparse reads the command and --config; tyro reads the rest and shows help.
+    parser = _Parser(
+        prog="hanzigen",
+        description="Chinese font generation and completion system.",
+        allow_abbrev=False,
+        suggest_on_error=True,
+    )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {version('hanzigen')}"
     )
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="command")
     for name, command in COMMANDS.items():
         subparser = subparsers.add_parser(
-            name,
-            help=command.help,
-            description=command.help,
-            # For commands that read a config, --help is handled by tyro.
-            add_help=not command.reads,
-            allow_abbrev=False,
+            name, help=command.help, add_help=False, allow_abbrev=False
         )
-        if name == "ui":
-            subparser.add_argument("--port", type=int, default=5000, help="(5000)")
-        else:
-            subparser.add_argument(
-                "--config",
-                type=Path,
-                required=name == "init",
-                help="such as configs/my-project.yaml",
-            )
+        if command.reads:
+            subparser.add_argument("--config", type=Path)
     args, flags = parser.parse_known_args(argv)
+    command = COMMANDS[args.command]
 
     # Before the config is read: the paths in it start in the project folder.
     asks_help = bool({"-h", "--help"} & set(flags))
     if not (in_project_dir() or asks_help):
         parser.error(f"run hanzigen in its folder:\n  cd {PROJECT_DIR}")
 
-    if not COMMANDS[args.command].reads:
-        if flags:
-            parser.error(f"unrecognized arguments: {' '.join(flags)}")
-        return args.command, args.port if args.command == "ui" else args.config
+    if not command.reads:
+        kind = _InitArgs if args.command == "init" else _MLflowArgs
+        options = tyro.cli(
+            kind,
+            args=flags,
+            prog=f"hanzigen {args.command}",
+            description=command.help,
+        )
+        if isinstance(options, _InitArgs):
+            return args.command, options.config
+        return args.command, options.port
 
     if args.config is None and not asks_help:
         parser.error(
@@ -137,22 +160,30 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[str, Config | Path | 
     except (OSError, yaml.YAMLError, ValueError) as error:
         parser.error(f"cannot load {args.config}\n{error}")
 
-    config = tyro.cli(
-        Config,
+    chosen = tyro.cli(
+        _settings(base, command.reads),
         args=flags,
-        default=base,
         prog=f"hanzigen {args.command} --config FILE",
-        description=(
-            f"{COMMANDS[args.command].help}. Flags override values in FILE. "
-            f"This command reads: {COMMANDS[args.command].reads}."
-        ),
+        description=f"{command.help}. Flags override values in FILE.",
     )
-    assert isinstance(config, Config)  # `default=base` widens the type to Optional
+    try:
+        # Validated again as a whole: some rules span several sections.
+        config = Config.model_validate(base.model_dump() | chosen.model_dump())
+    except ValueError as error:
+        parser.error(str(error))
     if "<" in str(config.font.target):
         parser.error(
             f"set font.target in {args.config}: it is still {config.font.target}"
         )
     return args.command, config
+
+
+def _settings(base: Config, sections: tuple[str, ...]) -> type[Section]:
+    """A model of `sections` alone, with the values of `base` as its defaults."""
+    fields: dict[str, Any] = {
+        name: (type(getattr(base, name)), getattr(base, name)) for name in sections
+    }
+    return create_model("Settings", __base__=Section, **fields)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

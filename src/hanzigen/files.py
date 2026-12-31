@@ -9,9 +9,11 @@ from typing import Any
 
 @contextmanager
 def written_whole(path: Path) -> Generator[Path]:
-    """Write to the path given, which becomes `path` when the block ends. If
-    the program stops before that, `path` keeps what it had: a record or a glyph
-    that is there is complete."""
+    """Yield a path to write, which becomes `path` at the end.
+
+    If the program stops before that, `path` keeps what it had: a record or a
+    glyph that is there is complete.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(path.name + ".part")
     yield partial

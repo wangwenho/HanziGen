@@ -89,9 +89,11 @@ class Charset:
 
 
 def _charsets(configured: Sequence[str]) -> list[Charset]:
-    """Every built-in folder and list, and the configured lists from elsewhere.
-    A built-in one is named relative to CHARSETS_DIR, and a folder ends in a
-    slash; a folder is left out if it holds a single list."""
+    """Every built-in folder and list, and the configured others.
+
+    A built-in one is named relative to CHARSETS_DIR, and a folder ends in a slash;
+    a folder is left out if it holds a single list.
+    """
     lists: dict[Path, list[int]] = {}
     charsets = []
     for name, files in charset_tree(configured).items():
@@ -123,8 +125,11 @@ class FontCoverage:
     def of(
         cls, has_han: set[int], has: set[int], charsets: list[Charset]
     ) -> FontCoverage:
-        """`has_han` holds the Han ideographs of the font, `has` all of its code
-        points that the charsets ask for."""
+        """Split every charset by what the font has.
+
+        `has_han` holds the Han ideographs of the font, `has` all of its code points
+        that the charsets ask for.
+        """
         return cls(
             han=len(has_han),
             charsets=[
@@ -144,8 +149,10 @@ class FontCoverage:
         }
 
     def save_lists(self, directory: Path) -> list[Path]:
-        """Write `covered/` and `missing/`, laid out like data/charsets/; lists
-        from elsewhere go into `other/`. Returns the files written."""
+        """Write `covered/` and `missing/`, and return the files written.
+
+        They are laid out like data/charsets/; lists from elsewhere go into `other/`.
+        """
         written = []
         for charset in self.charsets:
             if charset.save_as is None:
@@ -170,8 +177,10 @@ class CoverageReport:
     """Number of Han ideographs available for training."""
 
     def save(self, directory: Path, keep: Sequence[str] = ()) -> None:
-        """Write the report, and delete the lists of an earlier one that are not
-        part of it, except those named in `keep`."""
+        """Write the report and delete the lists of an earlier one.
+
+        Lists named in `keep` are left alone.
+        """
         directory.mkdir(parents=True, exist_ok=True)
         report: dict[str, object] = {"trainable": self.trainable}
         current = {Path(path).resolve() for path in keep}
@@ -213,8 +222,11 @@ def plan_generation(
     reference: FontStack,
     missing_only: bool = True,
 ) -> GenerationPlan:
-    """Like `generate`, but trusts the cmap of the reference font instead of
-    reading its outlines, which is slow for the whole of Unihan."""
+    """Estimate what `generate` would draw.
+
+    It trusts the cmap of the reference font instead of reading its outlines, which
+    is slow for the whole of Unihan.
+    """
     has = reference.codepoints()
     asked = [c for c in codepoints if not missing_only or target.glyph(c) is None]
     drawable = [c for c in asked if c in has or canonical(c) in has]

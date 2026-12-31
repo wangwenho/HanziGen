@@ -1,8 +1,7 @@
 """Character lists and code point helpers.
 
-A list is a UTF-8 text file with one character per line. The built-in lists are
-in data/charsets/: by region and standard, and by topic in `topics/`. The lists
-in `custom/` are the user's own.
+A list is a UTF-8 text file with one character per line. The built-in lists in
+data/charsets/ are grouped by region, standard and topic; `custom/` is the user's.
 """
 
 import unicodedata
@@ -41,7 +40,6 @@ def canonical(codepoint: int) -> int:
 
 
 def read_charset(path: Path) -> list[int]:
-    """Read a text file with one character per line."""
     codepoints = set()
     lines = path.read_text(encoding="utf-8-sig").split("\n")
     for number, line in enumerate(lines, start=1):
@@ -75,9 +73,11 @@ def load_charset(*lists: str | Path) -> list[int]:
 
 
 def charset_tree(others: Sequence[str] = ()) -> dict[str, list[Path]]:
-    """Every folder and list of CHARSETS_DIR by its name there, such as `jp`,
-    `jp/jis` and `jp/jis/l1`, parents before children, with the files it stands
-    for. Then the lists of `others` that are somewhere else, by their own path."""
+    """Every folder and list by name, with the files it stands for.
+
+    Names are relative to CHARSETS_DIR (`jp`, `jp/jis`, `jp/jis/l1`), parents first.
+    Lists of `others` that are somewhere else follow, by their own path.
+    """
     tree: dict[str, list[Path]] = {}
     for file in sorted(CHARSETS_DIR.rglob("*.txt")):
         parts = file.relative_to(CHARSETS_DIR).with_suffix("").parts

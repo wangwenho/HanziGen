@@ -1,9 +1,7 @@
-"""Trace the drawn glyphs into SVG outlines (see `outline`).
+"""Tracing the glyph images into SVG outlines.
 
-Every `generate/U+XXXX.png` becomes `vectorize/U+XXXX.svg`. An SVG is traced
-again if it is missing, older than its PNG, or the settings changed.
-`vectorize/settings.json` is there only when every SVG has been traced with the
-settings it holds.
+An SVG is traced again if it is missing, older than its PNG, or the settings
+changed. `settings.json` is there only when every SVG was traced with them.
 """
 
 from concurrent.futures import ProcessPoolExecutor
@@ -15,9 +13,9 @@ from PIL import Image
 
 from hanzigen.config import Config, VectorizeConfig
 from hanzigen.files import read_json, remove_unfinished, write_json, written_whole
-from hanzigen.inference.outline import Tracing, to_svg, trace
 from hanzigen.paths import RunPaths
 from hanzigen.terminal import done, say, track
+from hanzigen.vectorize.outline import Tracing, to_svg, trace
 
 
 def vectorize(config: Config) -> None:
