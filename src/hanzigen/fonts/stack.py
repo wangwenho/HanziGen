@@ -19,7 +19,10 @@ def find_font_files(path: Path) -> list[Path]:
         return [path]
     files = sorted(p for p in path.glob("*") if p.suffix.lower() in FONT_SUFFIXES)
     if not files:
-        raise FileNotFoundError(f"no font file (.ttf, .otf, .ttc) found in {path}")
+        raise FileNotFoundError(
+            f"no font file (.ttf, .otf, .ttc) in {path}: put the font there, or change "
+            "font.target or font.reference"
+        )
     return files
 
 

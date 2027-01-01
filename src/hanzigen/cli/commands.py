@@ -93,7 +93,7 @@ def _evaluate_once(config: Config) -> None:
     from hanzigen.paths import RunPaths
 
     if inference.is_current(config):
-        say("evaluate", f"already scored -> {RunPaths(config.name).evaluate_dir}")
+        say("evaluate", f"already scored: {RunPaths(config.name).evaluate_dir}")
     else:
         inference.evaluate(config)
 

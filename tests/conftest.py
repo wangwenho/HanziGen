@@ -2,7 +2,6 @@
 
 import json
 import urllib.request
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +14,7 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont, newTable
-from helpers import CHARACTERS, MISSING, run
+from helpers import CHARACTERS, MISSING, MakeFont, run
 
 from hanzigen import metrics
 from hanzigen.cli import app
@@ -27,7 +26,6 @@ ASCENDER = 880
 DESCENDER = -120
 
 Box = tuple[int, int, int, int]
-MakeFont = Callable[..., Path]
 
 # Small enough to train in seconds.
 TINY_VQVAE = {

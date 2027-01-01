@@ -79,7 +79,8 @@ def test_an_otf_stays_an_otf(outlines: Path, outlines_of_target: str) -> None:
     assert run("package", outlines) == 0
 
     packaged = TTFont(FONT.with_suffix(".otf"))
-    assert "CFF " in packaged and "glyf" not in packaged
+    assert "CFF " in packaged
+    assert "glyf" not in packaged
     assert packaged["maxp"].numGlyphs == TTFont(target)["maxp"].numGlyphs + 1
     top = packaged["CFF "].cff.topDictIndex[0]
     assert top.FullName == "my-font"
@@ -151,7 +152,8 @@ def test_characters_that_do_not_fit_go_into_more_fonts(
     later = [
         TTFont(FONT.with_name(f"my-font-{n}.ttf")).getBestCmap() or {} for n in (2, 3)
     ]
-    assert 0x5343 in first and 0x767E not in first  # the target is full
+    assert 0x5343 in first
+    assert 0x767E not in first
     assert [sorted(cmap) for cmap in later] == [[0x767E], [0x20000]]
 
 
@@ -164,8 +166,9 @@ def test_every_outline_is_packaged_whatever_the_charset(
     assert run("package", outlines) == 0
 
     cmap = TTFont(FONT).getBestCmap() or {}
-    assert 0x767E in cmap and 0x4E07 in cmap
-    assert "1 outlines have no glyph image" in capsys.readouterr().out
+    assert 0x767E in cmap
+    assert 0x4E07 in cmap
+    assert "1 outline without a glyph image" in capsys.readouterr().out
 
 
 def test_glyphs_drawn_again_must_be_traced_first(
@@ -176,7 +179,7 @@ def test_glyphs_drawn_again_must_be_traced_first(
     os.utime(png, ns=(later, later))
 
     assert run("package", outlines) == 1
-    assert "Run vectorize first" in capsys.readouterr().err
+    assert "next: uv run hanzigen vectorize --config" in capsys.readouterr().err
     assert not FONT.exists()
 
     assert run("vectorize", outlines) == 0
@@ -404,11 +407,11 @@ def test_glyphs_the_font_has_are_replaced_only_when_asked(
 
     assert run("package", outlines) == 0
     assert not has_hole(render(ord("一"), packaged))
-    assert "1 outlines skipped" in capsys.readouterr().out
+    assert "1 outline skipped" in capsys.readouterr().out
 
     assert replace(outlines, ord("一")) == 0
 
-    assert "1 characters added, 1 replaced" in capsys.readouterr().out
+    assert "1 character added, 1 replaced" in capsys.readouterr().out
     assert has_hole(render(ord("一"), packaged))
     assert not has_hole(render(ord("二"), packaged))
     original, new = TTFont(target), TTFont(packaged)
@@ -429,8 +432,8 @@ def test_an_empty_outline_replaces_nothing(
     assert run("package", outlines, "--package.replace-existing") == 0
 
     printed = capsys.readouterr().out
-    assert "their outline is empty (一)" in printed
-    assert "1 characters added, 0 replaced" in printed
+    assert "the new outline is empty (一)" in printed
+    assert "1 character added, 0 replaced" in printed
     assert np.array_equal(render(ord("一")), before)
 
 
@@ -457,7 +460,7 @@ def test_a_full_font_keeps_a_shared_glyph(
 
     assert replace(outlines, ord("一"), ord("三")) == 0
 
-    assert "no room for a glyph of their own (一)" in capsys.readouterr().out
+    assert "there is no room for another (一)" in capsys.readouterr().out
     assert not has_hole(render(ord("一")))
     assert has_hole(render(ord("三")))  # its own glyph takes no room
 

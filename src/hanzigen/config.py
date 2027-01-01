@@ -81,7 +81,7 @@ class DataConfig(Section):
     """Width and height of the glyph images in pixels, a multiple of 64."""
     padding: NonNegativeFloat = 0.10
     """Margin around the em box, as a fraction of its size."""
-    split_ratios: tuple[PositiveFloat, PositiveFloat] = (0.8, 0.2)
+    split_ratios: tuple[PositiveFloat, PositiveFloat] = (0.9, 0.1)
     """Shares of characters for training and validation, adding up to 1."""
     split_seed: int = 2027
     """Seed that decides which characters are for training and validation."""
@@ -115,7 +115,7 @@ class HardwareConfig(Section):
     save_memory: bool = False
     """Use less GPU memory in training (gradient checkpointing), but slower."""
     compile: bool = False
-    """Compile the U-Net of stage 2 to train faster; needs a C compiler."""
+    """Compile the models to train faster; needs a C compiler."""
     num_workers: NonNegativeInt = 4
     """Worker processes that render glyphs and trace outlines."""
 

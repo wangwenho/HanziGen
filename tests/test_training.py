@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 import torch
-from conftest import TINY_VQVAE, MakeFont
+from conftest import TINY_VQVAE
 from fakes import FakeLpips
-from helpers import CHARACTERS, named, run
+from helpers import CHARACTERS, MakeFont, named, run
 from mlflow import MlflowClient
 from PIL import Image
 
@@ -30,7 +30,7 @@ def test_both_stages(config: Path) -> None:
     assert run("train-ldm", config) == 0
 
     output = Path("outputs/demo")
-    assert len((output / "splits" / "val.txt").read_text().split()) == 2
+    assert len((output / "splits" / "val.txt").read_text().split()) == 1
     for stage in ("vqvae", "ldm"):
         assert (output / stage / "checkpoints" / "last.ckpt").is_file()
         assert (output / stage / "checkpoints" / "best.ckpt").is_file()
@@ -42,7 +42,8 @@ def test_both_stages(config: Path) -> None:
         weights = model / "diffusion_pytorch_model.safetensors"
         assert weights.stat().st_mode == config_file.stat().st_mode
         record = json.loads((model / "training.json").read_text())
-        assert name in record and "package" not in record
+        assert name in record
+        assert "package" not in record
     latent = output / "vqvae" / "model" / "latent.json"
     assert json.loads(latent.read_text())["scale"] > 0
 
@@ -51,8 +52,8 @@ def test_previews_have_labelled_columns_and_a_row_per_glyph(config: Path) -> Non
     assert run("train-vqvae", config) == 0
     assert run("train-ldm", config) == 0
 
-    # Two validation glyphs: for the VQ-VAE the target ones, then the reference.
-    for stage, columns, rows in (("vqvae", 2, 4), ("ldm", 3, 2)):
+    # One validation glyph: for the VQ-VAE the target one, then the reference.
+    for stage, columns, rows in (("vqvae", 2, 2), ("ldm", 3, 1)):
         preview = Path(f"outputs/demo/{stage}/previews/epoch_0001.png")
         with Image.open(preview) as image:
             assert image.size == (columns * CELL, HEADER + rows * CELL)
@@ -65,7 +66,7 @@ def test_each_epoch_and_the_best_one_are_said(
     output = capsys.readouterr().out
     assert "vqvae      1/1  loss" in output
     model = Path("outputs/demo/vqvae/model")  # printed as the system writes it
-    assert f"done -> {model}  (best val loss" in output
+    assert f"done: {model}  (best val loss" in output
     assert run("train-ldm", config) == 0
     output = capsys.readouterr().out
     assert "lpips" in output
@@ -136,6 +137,33 @@ def test_interrupted_training_continues_by_itself(
     assert checkpoint["epoch"] == 1  # the second epoch, counting from 0
 
 
+def test_an_interrupted_training_may_use_less_memory(
+    config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(self: VQVAEModule) -> None:
+        if self.current_epoch == 1:
+            raise RuntimeError("interrupted")
+
+    flags = ("--vqvae.epochs", "2")
+    with monkeypatch.context() as patch:
+        patch.setattr(VQVAEModule, "on_train_epoch_start", interrupt)
+        assert run("train-vqvae", config, *flags) == 1
+
+    smaller = ("--vqvae.batch-size", "2", "--vqvae.precision", "bf16-mixed")
+    assert run("train-vqvae", config, *flags, *smaller) == 0
+
+
+def test_the_remedy_covers_the_splits(
+    config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run("train-vqvae", config) == 0
+
+    assert run("train-vqvae", config, "--data.split-seed", "1") == 1
+    assert f"delete {Path('outputs/demo')} to train" in capsys.readouterr().err
+    shutil.rmtree("outputs/demo")
+    assert run("train-vqvae", config, "--data.split-seed", "1") == 0
+
+
 def test_a_trained_model_is_skipped_and_never_overwritten(
     config: Path, tiny_models: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -174,7 +202,7 @@ def test_a_gpu_that_is_not_there_is_refused(
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
 
     assert run("train-vqvae", config, "--hardware.devices", "0", "3") == 1
-    assert "there are 1 GPUs" in capsys.readouterr().err
+    assert "there is 1 GPU" in capsys.readouterr().err
 
 
 def test_both_stages_save_memory_only_when_asked(
@@ -198,7 +226,7 @@ def test_both_stages_save_memory_only_when_asked(
     assert asked == ["VQModel", "UNet2DModel"]
 
 
-def test_the_unet_is_compiled_by_the_training_itself(
+def test_both_models_are_compiled_by_their_training(
     config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     compiled: list[str] = []
@@ -206,17 +234,17 @@ def test_the_unet_is_compiled_by_the_training_itself(
         torch.nn.Module, "compile", lambda self: compiled.append(type(self).__name__)
     )
 
-    assert run("train-vqvae", config) == 0
+    assert run("train-vqvae", config, "--hardware.compile") == 0
     assert run("train-ldm", config, "--hardware.compile") == 0
 
-    assert compiled == ["UNet2DModel"]
+    assert compiled == ["VQModel", "UNet2DModel"]
 
 
 def test_ldm_needs_the_vqvae_first(
     config: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run("train-ldm", config) == 1
-    assert "Run train-vqvae first" in capsys.readouterr().err
+    assert "next: uv run hanzigen train-vqvae --config" in capsys.readouterr().err
 
 
 def test_changed_settings_are_refused(

@@ -5,6 +5,9 @@ the HanziGen folder, which the paths of a config are relative to.
 """
 
 import argparse
+import contextlib
+import io
+import os
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -17,6 +20,7 @@ import yaml
 from pydantic import create_model
 
 from hanzigen.cli import commands
+from hanzigen.cli.report import config_problem, failure, flag_problem
 from hanzigen.config import Config, Section, load_config
 from hanzigen.terminal import fail
 
@@ -136,15 +140,12 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[str, Config | Path | 
     # Before the config is read: the paths in it start in the project folder.
     asks_help = bool({"-h", "--help"} & set(flags))
     if not (in_project_dir() or asks_help):
-        parser.error(f"run hanzigen in its folder:\n  cd {PROJECT_DIR}")
+        parser.error(f"run hanzigen from its folder\nnext: cd {PROJECT_DIR}")
 
     if not command.reads:
         kind = _InitArgs if args.command == "init" else _MLflowArgs
-        options = tyro.cli(
-            kind,
-            args=flags,
-            prog=f"hanzigen {args.command}",
-            description=command.help,
+        options = _read_flags(
+            kind, flags, args.command, f"hanzigen {args.command}", command.help
         )
         if isinstance(options, _InitArgs):
             return args.command, options.config
@@ -152,30 +153,57 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[str, Config | Path | 
 
     if args.config is None and not asks_help:
         parser.error(
-            "--config is required. To write one:\n"
-            "  uv run hanzigen init --config configs/my-project.yaml"
+            "--config is required\n"
+            "next: uv run hanzigen init --config configs/my-project.yaml"
         )
     try:
         base = load_config(args.config) if args.config else Config()
     except (OSError, yaml.YAMLError, ValueError) as error:
-        parser.error(f"cannot load {args.config}\n{error}")
+        message = f"cannot load {args.config}\n{config_problem(error)}"
+        if isinstance(error, FileNotFoundError):
+            message += f"\nnext: uv run hanzigen init --config {args.config}"
+        parser.error(message)
 
-    chosen = tyro.cli(
+    chosen = _read_flags(
         _settings(base, command.reads),
-        args=flags,
-        prog=f"hanzigen {args.command} --config FILE",
-        description=f"{command.help}. Flags override values in FILE.",
+        flags,
+        args.command,
+        f"hanzigen {args.command} --config FILE",
+        f"{command.help}. Flags override values in FILE.",
     )
     try:
         # Validated again as a whole: some rules span several sections.
         config = Config.model_validate(base.model_dump() | chosen.model_dump())
     except ValueError as error:
-        parser.error(str(error))
+        parser.error(config_problem(error))
     if "<" in str(config.font.target):
         parser.error(
             f"set font.target in {args.config}: it is still {config.font.target}"
         )
     return args.command, config
+
+
+def _read_flags[T](
+    kind: type[T], flags: list[str], command: str, prog: str, description: str
+) -> T:
+    """`tyro.cli`, with its errors in the style of the program's."""
+    printed = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(printed):
+            return tyro.cli(kind, args=flags, prog=prog, description=description)
+    except SystemExit as stop:
+        if not stop.code:  # --help
+            raise
+        problem = flag_problem(printed.getvalue())
+        fail(f"{problem}\nnext: uv run hanzigen {command} --help")
+        raise SystemExit(2) from None
+
+
+def _config_flag(argv: Sequence[str] | None) -> str | None:
+    """The value of --config, to repeat in the command to run next."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--config")
+    return parser.parse_known_args(argv)[0].config
 
 
 def _settings(base: Config, sections: tuple[str, ...]) -> type[Section]:
@@ -191,7 +219,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         COMMANDS[name].run(argument)
     except (OSError, ValueError, RuntimeError) as error:
-        fail(str(error))
+        if os.environ.get("HANZIGEN_DEBUG"):  # for development: where it came from
+            raise
+        fail(failure(error, name, _config_flag(argv)))
         return 1
     except KeyboardInterrupt:
         fail("interrupted: the same command continues it")

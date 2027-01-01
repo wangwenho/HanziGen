@@ -1,10 +1,12 @@
 """What several test modules share besides fixtures."""
 
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from hanzigen.cli import main
 
+MakeFont = Callable[..., Path]
 CHARACTERS = [ord(c) for c in "一二三四五六七八九十"]
 MISSING = "百千"  # the reference font of `trained` has the first one only
 

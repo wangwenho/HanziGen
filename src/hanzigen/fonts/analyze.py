@@ -8,7 +8,7 @@ from hanzigen.fonts.stack import FontStack, open_target
 from hanzigen.fonts.table import print_coverage
 from hanzigen.package.volumes import packageable_fonts
 from hanzigen.paths import RunPaths
-from hanzigen.terminal import done, hint, say, warn
+from hanzigen.terminal import done, hint, plural, say, warn
 
 
 def analyze(config: Config, full: bool = True) -> bool:
@@ -27,12 +27,13 @@ def analyze(config: Config, full: bool = True) -> bool:
 
     say(
         "analyze",
-        f"{_names(target)}: {report.target.han:,} Chinese characters, "
+        f"{_names(target)}: {plural(report.target.han, 'Chinese character')}, "
         f"{report.trainable:,} to learn from",
     )
     say(
         "analyze",
-        f"reference {_names(reference)}: {report.reference.han:,} Chinese characters",
+        f"reference {_names(reference)}: "
+        f"{plural(report.reference.han, 'Chinese character')}",
     )
     if not report.trainable:
         warn(
@@ -74,7 +75,7 @@ def _print_generation_plan(
     unknown = plan.asked - plan.drawable
     say(
         "analyze",
-        f"generate.charsets ({lists}): {plan.wanted:,} characters, "
+        f"generate.charsets ({lists}): {plural(plan.wanted, 'character')}, "
         f"{plan.drawable:,} to draw"
         + (f", {unknown:,} not in the reference font" if unknown else ""),
     )

@@ -23,7 +23,7 @@ from hanzigen.records import (
     model_fingerprints,
     save_record,
 )
-from hanzigen.terminal import Bar, done, hint, say, warn
+from hanzigen.terminal import Bar, done, hint, plural, say, warn
 
 
 def generate(config: Config) -> None:
@@ -88,7 +88,7 @@ def _glyphs_to_draw(
         examples = "".join(chr(c) for c in skipped[:10])
         warn(
             "generate",
-            f"skipping {len(skipped):,} characters the reference font cannot draw "
-            f"({examples})",
+            f"skipping {plural(len(skipped), 'character')} the reference font cannot "
+            f"draw ({examples})",
         )
     return [c for c in wanted if c in sources], sources

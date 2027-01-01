@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from hanzigen.cli import COMMANDS, app, main, parse_args
+from hanzigen.cli.report import flag_problem
 from hanzigen.config import Config, load_config
 from hanzigen.fonts import jigmo
 
@@ -45,6 +46,81 @@ def test_yaml_kept_without_flags(config_path: Path) -> None:
     assert config.ldm.batch_size == 8
 
 
+def test_a_bad_flag_reads_like_other_errors(
+    config_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["train-ldm", "--config", str(config_path), "--ldm.batch-size", "-5"]
+
+    assert run_and_exit(argv) == 2
+
+    assert capsys.readouterr().err == (
+        "error      --ldm.batch-size: Input should be greater than 0, got -5\n"
+        "           next: uv run hanzigen train-ldm --help\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("ldm:\n  batchsize: 8\n", "ldm.batchsize: there is no such setting"),
+        ("ldm:\n  batch_size: -5\n", "ldm.batch_size: Input should be greater than 0"),
+        ("ldm:\n  beta_start: 0.5\n", "ldm: beta_start must be smaller"),
+        ("ldm:\n lr: 1\n  x: 2\n", "line 3, column 4: mapping values are not"),
+    ],
+)
+def test_a_bad_config_names_what_is_wrong(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, message: str
+) -> None:
+    path = tmp_path / "bad.yaml"
+    path.write_text(text, encoding="utf-8")
+
+    assert run_and_exit(["train-ldm", "--config", str(path)]) == 2
+
+    error = capsys.readouterr().err
+    assert message in error
+    assert "pydantic" not in error
+
+
+@pytest.mark.parametrize("rule", ["─", "-"])
+def test_a_box_of_tyro_is_read_in_both_alphabets(rule: str) -> None:
+    title = " Value error" if rule == "-" else "╭─ Value error ─╮"
+    box = [title, rule * 8, "  Missing value", rule * 8, "  For full helptext"]
+    if rule == "─":
+        box.pop(1)
+
+    assert flag_problem("\n".join(box)) == "Missing value"
+
+
+def test_a_missing_config_says_how_to_write_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert run_and_exit(["analyze", "--config", "nope.yaml"]) == 2
+
+    assert "next: uv run hanzigen init --config nope.yaml" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("command", "setting"),
+    [("train-vqvae", "vqvae.batch_size"), ("generate", "generate.batch_size")],
+)
+def test_running_out_of_memory_says_what_to_lower(
+    config_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    setting: str,
+) -> None:
+    def full(_: object) -> None:
+        raise RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB.")
+
+    monkeypatch.setitem(COMMANDS, command, app.Command("", full, reads=("font",)))
+
+    assert main([command, "--config", str(config_path)]) == 1
+
+    error = capsys.readouterr().err
+    assert f"out of GPU memory\n           next: lower {setting}" in error
+
+
 def test_commands_without_a_config() -> None:
     assert parse_args(["mlflow"]) == ("mlflow", 5000)
     assert parse_args(["mlflow", "--port", "8000"]) == ("mlflow", 8000)
@@ -66,6 +142,17 @@ def test_ctrl_c_ends_quietly(
 
     assert main(["mlflow"]) == 130
     assert "interrupted" in capsys.readouterr().err
+
+
+def test_debugging_keeps_the_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(_: object) -> None:
+        raise RuntimeError("broken")
+
+    monkeypatch.setitem(COMMANDS, "mlflow", app.Command("", broken))
+    monkeypatch.setenv("HANZIGEN_DEBUG", "1")
+
+    with pytest.raises(RuntimeError, match="broken"):
+        main(["mlflow"])
 
 
 def test_help_lists_every_command(capsys: pytest.CaptureFixture[str]) -> None:
@@ -104,7 +191,6 @@ def test_command_help_lists_flags(capsys: pytest.CaptureFixture[str]) -> None:
     ("argv", "message"),
     [
         (["nope"], "invalid choice"),
-        (["fetch"], "invalid choice"),
         (["analyse"], "maybe you meant 'analyze'"),
         (["analyze"], "--config is required"),
         (["init"], "--config"),
@@ -207,7 +293,8 @@ def test_help_lists_only_what_a_command_reads(
     assert run_and_exit([command, "--help"]) == 0
 
     output = capsys.readouterr().out
-    assert shown in output and hidden not in output
+    assert shown in output
+    assert hidden not in output
 
 
 def test_a_rule_across_sections_holds_for_flags(

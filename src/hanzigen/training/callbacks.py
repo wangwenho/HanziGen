@@ -137,6 +137,9 @@ class Previews(Protocol):
 class StopOnDivergence(L.Callback):
     """A loss that is not a number never recovers, so stop right away."""
 
+    def __init__(self, folder: Path):
+        self.folder = folder
+
     def on_train_batch_end(
         self,
         trainer: L.Trainer,
@@ -147,8 +150,9 @@ class StopOnDivergence(L.Callback):
     ) -> None:
         if not torch.isfinite(outputs["loss"]):
             raise RuntimeError(
-                "the training loss is no longer a number. Lower the learning rate "
-                "or set precision to 32-true."
+                "the training loss is no longer a number. Set precision to 32-true "
+                "and run the same command. To lower the learning rate instead, "
+                f"delete {self.folder} first."
             )
 
 

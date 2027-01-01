@@ -23,9 +23,13 @@ def test_a_stopped_write_leaves_the_earlier_file(tmp_path: Path) -> None:
     path = tmp_path / "training.json"
     write_json(path, {"epochs": 1})
 
-    with pytest.raises(KeyboardInterrupt), written_whole(path) as partial:
-        partial.write_text("{")
-        raise KeyboardInterrupt
+    def stop_halfway() -> None:
+        with written_whole(path) as partial:
+            partial.write_text("{")
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        stop_halfway()
 
     assert read_json(path) == {"epochs": 1}
 

@@ -26,6 +26,10 @@ from rich.text import Text
 HEARTBEAT = 30  # seconds between progress lines without a terminal
 STEP_WIDTH = 10
 STEP_STYLE = "cyan"
+# The words that tell the kinds of line apart, each in its colour.
+WARNING = ("warning:", "yellow")
+DONE = ("done:", "green")
+NEXT = ("next:", "magenta")
 
 # Redirected on Windows, Python would write in the code page of the system, which
 # cannot hold most Chinese characters.
@@ -42,18 +46,23 @@ def say(step: str, message: str) -> None:
 
 
 def warn(step: str, message: str) -> None:
-    _print(step, ("warning:", "yellow"), f" {message}")
+    _print(step, WARNING, f" {message}")
 
 
 def hint(step: str, message: str) -> None:
     """What the user may do next."""
-    _print(step, f"next: {message}")
+    _print(step, NEXT, f" {message}")
+
+
+def plural(count: int, noun: str) -> str:
+    """`1 glyph`, `2,000 glyphs`."""
+    return f"{count:,} {noun}{'' if count == 1 else 's'}"
 
 
 def done(step: str, output: Path, detail: str = "") -> None:
     """The step has written `output`."""
     note = f"  ({detail})" if detail else ""
-    _print(step, ("done", "green"), f" -> {output}{note}")
+    _print(step, DONE, f" {output}{note}")
 
 
 def fail(message: str) -> None:
@@ -66,10 +75,13 @@ def _print(
     step: str,
     *parts: str | tuple[str, str],
     style: str = STEP_STYLE,
-    to: Console = console,
+    to: Console | None = None,
 ) -> None:
     text = Text.assemble((f"{step:<{STEP_WIDTH}}", style), " ", *parts)
-    to.print(text, soft_wrap=True)
+    # The `next:` that an error ends with, on a line of its own.
+    indent = " " * (STEP_WIDTH + 1)
+    text.highlight_regex(f"(?<=\n{indent}){NEXT[0]}", NEXT[1])
+    (to or console).print(text, soft_wrap=True)
 
 
 class Bar:

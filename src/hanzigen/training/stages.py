@@ -14,6 +14,7 @@ from hanzigen.config import Config, TrainConfig
 from hanzigen.dataset.datamodule import GlyphDataModule
 from hanzigen.dataset.pairs import GlyphPairDataset
 from hanzigen.dataset.split import load_or_create_splits
+from hanzigen.errors import StepNeeded
 from hanzigen.fonts.coverage import drawable_han, training_codepoints
 from hanzigen.fonts.jigmo import ensure_reference
 from hanzigen.fonts.render import GlyphRenderer
@@ -34,7 +35,7 @@ from hanzigen.records import (
     stage_fields,
     vqvae_fingerprint,
 )
-from hanzigen.terminal import done, say, track, warn
+from hanzigen.terminal import done, plural, say, track, warn
 from hanzigen.tracking import start_logging
 from hanzigen.training.callbacks import (
     BestCheckpoint,
@@ -64,6 +65,7 @@ def train_vqvae(config: Config) -> None:
         lr=config.vqvae.lr,
         min_lr=config.vqvae.min_lr,
         epochs=config.vqvae.epochs,
+        compile_model=config.hardware.compile,
         save_memory=config.hardware.save_memory,
     )
     report = EpochReport("vqvae")
@@ -84,9 +86,7 @@ def train_ldm(config: Config) -> None:
     paths = RunPaths(config.name)
     vqvae_stage = paths.stage("vqvae")
     if not vqvae_stage.finished.is_file():
-        raise FileNotFoundError(
-            f"no trained VQ-VAE in {vqvae_stage.model}. Run train-vqvae first."
-        )
+        raise StepNeeded(f"no trained VQ-VAE in {vqvae_stage.model}", "train-vqvae")
     ensure_reference(config.font.reference)
     check_record(
         make_record(config, "vqvae"),
@@ -133,6 +133,8 @@ def _already_trained(record: dict[str, Any], stage: StagePaths, name: str) -> bo
     Raises if the folder holds a training with other settings, so nothing is ever
     overwritten.
     """
+    # Everything else of a run depends on the VQ-VAE, its splits included.
+    remove = stage.folder.parent if name == "vqvae" else stage.folder
     for path in (stage.finished, stage.checkpoint):
         if not path.is_file():
             continue
@@ -141,11 +143,10 @@ def _already_trained(record: dict[str, Any], stage: StagePaths, name: str) -> bo
             path if path == stage.finished else stage.started,
             name,
             stage_fields(record, name),
-            f"Change them back, use another name, or delete {stage.folder} to train "
-            "again.",
+            f"Change them back, use another name, or delete {remove} to train again.",
         )
         if path == stage.finished:
-            say(name, f"already trained with these settings -> {stage.model}")
+            say(name, f"already trained with these settings: {stage.model}")
             return True
         say(name, f"continuing the training in {stage.folder}")
     return False
@@ -176,8 +177,8 @@ def _load_data(
         examples = "".join(chr(c) for c in clipped[:10])
         warn(
             step,
-            f"{len(clipped)} glyphs do not fit in the image ({examples}). "
-            f"Set data.padding to {needed:.2f} or more.",
+            f"{plural(len(clipped), 'glyph')} too large for the image ({examples}): "
+            f"set data.padding to {needed:.2f} or more",
         )
 
     return GlyphDataModule(
@@ -218,7 +219,7 @@ def _fit(
             FastMatmul(),
             report,
             SeedEachEpoch(train.seed),
-            StopOnDivergence(),
+            StopOnDivergence(stage.folder),
             PreviewImages(
                 data.preview(train.batch_size), stage.previews, train.preview_every
             ),
@@ -246,7 +247,7 @@ def _fit(
     # Not `current_epoch`: with several GPUs only the state and the weights come
     # back from the training processes.
     if trainer.state.status is not TrainerStatus.FINISHED:
-        raise RuntimeError("training stopped early. Run it again to continue.")
+        raise RuntimeError("training stopped early: the same command continues it")
     return _export_best(module, metric, stage, train.epochs)
 
 

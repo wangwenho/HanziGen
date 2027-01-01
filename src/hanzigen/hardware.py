@@ -5,6 +5,7 @@ from typing import Any, Literal
 import torch
 
 from hanzigen.config import HardwareConfig
+from hanzigen.terminal import plural
 
 # `ddp` would run the whole command again in every process, and the code around
 # `fit` (writing records, measuring the latent space, then drawing glyphs in
@@ -41,8 +42,8 @@ def check_devices(hardware: HardwareConfig) -> None:
     missing = [gpu for gpu in hardware.devices if gpu >= count]
     if missing:
         raise ValueError(
-            f"hardware.devices lists {missing}, but there are {count} GPUs "
-            f"(0 to {count - 1})"
+            f"hardware.devices lists {missing}, but there {'is' if count == 1 else 'are'} "
+            f"{plural(count, 'GPU')}, numbered from 0"
         )
 
 

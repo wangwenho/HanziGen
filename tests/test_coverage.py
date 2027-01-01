@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import MakeFont
+from helpers import MakeFont
 
 from hanzigen.charsets import CHARSETS_DIR
 from hanzigen.cli import main
@@ -41,7 +41,8 @@ def test_coverage(fonts: tuple[Path, Path]) -> None:
     assert {
         p.relative_to(CHARSETS_DIR).as_posix() for p in CHARSETS_DIR.rglob("*.txt")
     } <= set(rows)
-    assert "jp/jis/" in rows and "jp/joyo/" not in rows
+    assert "jp/jis/" in rows
+    assert "jp/joyo/" not in rows
     target_core = rows[core]
     assert target_core.covered == [ONE, SHE]
     assert TWO in target_core.missing  # its glyph is empty

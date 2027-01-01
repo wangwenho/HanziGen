@@ -139,7 +139,8 @@ def test_the_validation_glyphs_are_scored(
         for folder in ("generated", "target"):
             images = {p.stem for p in (output / split / folder).iterdir()}
             assert images == set(report[split]["per_glyph"])
-    assert "val    LPIPS" in printed and "train  LPIPS" in printed
+    assert "val    LPIPS" in printed
+    assert "train  LPIPS" in printed
     # Each is made once, not once per batch.
     assert FakeLpips.built == FakeFid.built == 1
 

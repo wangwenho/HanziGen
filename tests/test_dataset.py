@@ -1,7 +1,7 @@
 """Splits and glyph pairs."""
 
 import pytest
-from conftest import MakeFont
+from helpers import MakeFont
 from torch.utils.data import DataLoader
 
 from hanzigen.dataset.pairs import GlyphPairDataset

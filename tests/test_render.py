@@ -4,7 +4,7 @@ import pickle
 
 import numpy as np
 import pytest
-from conftest import MakeFont
+from helpers import MakeFont
 
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack

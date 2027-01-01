@@ -22,6 +22,7 @@ class VQVAEModule(L.LightningModule):
         lr: float,
         min_lr: float,
         epochs: int,
+        compile_model: bool,
         save_memory: bool,
     ) -> None:
         super().__init__()
@@ -29,11 +30,14 @@ class VQVAEModule(L.LightningModule):
         self.lr = lr
         self.min_lr = min_lr
         self.epochs = epochs
+        self.compile_model = compile_model
         self.save_memory = save_memory
 
     def setup(self, stage: str) -> None:
         if self.save_memory:
             save_memory_in_training(self.model)
+        if self.compile_model:
+            self.model.compile()  # in place, so the names of the weights stay
 
     def training_step(self, batch: GlyphBatch, batch_idx: int) -> torch.Tensor:
         return self._step(batch, "train")

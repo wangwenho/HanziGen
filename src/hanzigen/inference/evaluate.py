@@ -33,7 +33,7 @@ from hanzigen.inference.drawer import load_drawer
 from hanzigen.paths import RunPaths
 from hanzigen.records import check_model, model_fingerprints
 from hanzigen.seeds import derived_seed
-from hanzigen.terminal import Bar, done, say, warn
+from hanzigen.terminal import Bar, done, plural, say, warn
 
 METRICS = ("lpips", "psnr", "ssim")
 SPLITS = ("val", "train")
@@ -88,8 +88,8 @@ def evaluate(config: Config) -> None:
     say("evaluate", f"on {hardware.describe(config.hardware)}")
     say(
         "evaluate",
-        f"{len(codepoints['val']):,} validation and {len(codepoints['train']):,} "
-        "training glyphs",
+        f"{plural(len(codepoints['val']), 'validation glyph')} and "
+        f"{plural(len(codepoints['train']), 'training glyph')}",
     )
     report = _asked(config, paths)
     for split in SPLITS:

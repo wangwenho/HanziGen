@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image
 
 from hanzigen.config import Config, VectorizeConfig
+from hanzigen.errors import StepNeeded
 from hanzigen.files import read_json, remove_unfinished, write_json, written_whole
 from hanzigen.paths import RunPaths
 from hanzigen.terminal import done, say, track
@@ -22,9 +23,7 @@ def vectorize(config: Config) -> None:
     paths = RunPaths(config.name)
     images = sorted(paths.generate_dir.glob("U+*.png"))
     if not images:
-        raise FileNotFoundError(
-            f"no glyphs in {paths.generate_dir}. Run generate first."
-        )
+        raise StepNeeded(f"no glyphs in {paths.generate_dir}", "generate")
     output = paths.vectorize_dir
     output.mkdir(exist_ok=True)
     remove_unfinished(output)

@@ -52,7 +52,8 @@ def verify(path: Path, sha256: str) -> None:
         actual = hashlib.file_digest(file, "sha256").hexdigest()
     if actual != sha256:
         raise RuntimeError(
-            f"checksum mismatch for {path.name}: expected {sha256}, got {actual}"
+            f"checksum mismatch for {path.name}: expected {sha256}, got {actual}. "
+            "Run the command again to download it anew."
         )
 
 

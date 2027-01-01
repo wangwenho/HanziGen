@@ -29,7 +29,7 @@ from hanzigen.package.writers import (
 )
 from hanzigen.paths import RunPaths
 from hanzigen.records import check_model
-from hanzigen.terminal import done, hint, say, warn
+from hanzigen.terminal import done, hint, plural, say, warn
 
 
 def package(config: Config) -> None:
@@ -76,7 +76,7 @@ def package(config: Config) -> None:
         with written_whole(path) as unfinished:
             font.save(unfinished)
         written.append(path)
-        detail = f"{len(volume.added):,} characters added"
+        detail = f"{plural(len(volume.added), 'character')} added"
         if config.package.replace_existing:
             replaced = set(volume.replaced) - set(outcome.kept)
             detail += f", {len(replaced):,} replaced"
@@ -88,17 +88,17 @@ def package(config: Config) -> None:
     if present and not config.package.replace_existing:
         say(
             "package",
-            f"{len(present):,} outlines skipped: the font has these characters "
-            "(package.replace_existing replaces them)",
+            f"{plural(len(present), 'outline')} skipped, as the font has the character "
+            "(package.replace_existing replaces it)",
         )
     for codepoints, what in (
-        (outcome.empty, "glyphs have no outline"),
-        (outcome.kept, "glyphs kept as they were: their outline is empty"),
-        (full, "glyphs kept as they were: no room for a glyph of their own"),
+        (outcome.empty, "added without an outline"),
+        (outcome.kept, "kept as before, as the new outline is empty"),
+        (full, "kept as before, as there is no room for another"),
     ):
         if codepoints:
             examples = "".join(chr(c) for c in codepoints[:10])
-            warn("package", f"{len(codepoints):,} {what} ({examples})")
+            warn("package", f"{plural(len(codepoints), 'glyph')} {what} ({examples})")
     warn_of_stale(output, written, family)
     hint("package", "check the license of the original font before sharing the new one")
 

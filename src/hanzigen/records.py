@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from hanzigen.config import Config
+from hanzigen.errors import StepNeeded
 from hanzigen.files import read_json, write_json
 from hanzigen.fonts.jigmo import ensure_reference
 from hanzigen.fonts.stack import FontStack, open_target
@@ -23,8 +24,10 @@ SHARED = (
     "data.split_ratios",
     "data.split_seed",
 )
-# Settings of a stage that do not change its result.
-FREE = ("preview_every", "score_batch_size")
+# Settings a training may continue with: they leave the result as it is, or, like
+# a smaller batch after running out of memory, only nudge it. The others would
+# make the model another one, or be ignored in favour of the checkpoint's.
+FREE = ("batch_size", "precision", "preview_every", "score_batch_size")
 # What has to be as it was in training for the model to make sense.
 TRAINED_WITH = (
     "font.target",
@@ -77,14 +80,15 @@ def check_glyphs(paths: RunPaths) -> None:
     """Raise unless the glyphs in `generate/` were drawn by the current models."""
     record = paths.glyph_model_record
     if not record.is_file():
-        raise FileNotFoundError(
-            f"no record of the model that drew {paths.generate_dir}. Run generate first."
+        raise StepNeeded(
+            f"no record of the model that drew {paths.generate_dir}", "generate"
         )
     if read_json(record) != model_fingerprints(paths):
-        raise ValueError(
+        raise StepNeeded(
             f"the glyphs in {paths.generate_dir} were drawn by another model than "
             f"the one in {paths.run_dir}. Delete {paths.generate_dir} and "
-            f"{paths.vectorize_dir}, and draw them again."
+            f"{paths.vectorize_dir} first.",
+            "generate",
         )
 
 
@@ -137,10 +141,8 @@ def check_model(config: Config) -> None:
     paths = RunPaths(config.name)
     vqvae_stage, unet_stage = paths.stage("vqvae"), paths.stage("ldm")
     if not (vqvae_stage.finished.is_file() and unet_stage.finished.is_file()):
-        raise FileNotFoundError(
-            f"no finished model in {paths.run_dir}. Run train-vqvae and "
-            "train-ldm first."
-        )
+        stage = "train-ldm" if vqvae_stage.finished.is_file() else "train-vqvae"
+        raise StepNeeded(f"no finished model in {paths.run_dir}", stage)
     ensure_reference(config.font.reference)
     check_record(
         config.model_dump(mode="json") | {"font_files": font_files(config)},
@@ -151,9 +153,10 @@ def check_model(config: Config) -> None:
     )
     trained = read_json(unet_stage.finished)
     if trained["vqvae_sha256"] != vqvae_fingerprint(vqvae_stage):
-        raise ValueError(
+        raise StepNeeded(
             f"{vqvae_stage.model} is not the VQ-VAE that {unet_stage.model} was "
-            "trained with."
+            f"trained with. Delete {unet_stage.folder} first.",
+            "train-ldm",
         )
 
 

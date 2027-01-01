@@ -5,7 +5,7 @@ font:
 data:
   image_size: 512
   padding: 0.1
-  split_ratios: [0.8, 0.2]
+  split_ratios: [0.9, 0.1]
   split_seed: 2027
 
 hardware:

@@ -12,11 +12,12 @@ from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.svgLib.path import parse_path
 
+from hanzigen.errors import StepNeeded
 from hanzigen.fonts.render import GlyphRenderer
 from hanzigen.fonts.stack import FontStack
 from hanzigen.paths import RunPaths
 from hanzigen.records import check_glyphs
-from hanzigen.terminal import warn
+from hanzigen.terminal import plural, warn
 
 
 def current_outlines(paths: RunPaths) -> dict[int, Path]:
@@ -26,13 +27,15 @@ def current_outlines(paths: RunPaths) -> dict[int, Path]:
     """
     svgs = {svg.stem: svg for svg in sorted(paths.vectorize_dir.glob("U+*.svg"))}
     if not svgs:
-        raise FileNotFoundError(
-            f"no outlines in {paths.vectorize_dir}. Run generate and vectorize first."
+        drawn = any(paths.generate_dir.glob("U+*.png"))
+        raise StepNeeded(
+            f"no outlines in {paths.vectorize_dir}",
+            "vectorize" if drawn else "generate",
         )
     check_glyphs(paths)
     # `vectorize` removes it while it traces everything again.
     if not paths.vectorization_record.is_file():
-        raise ValueError("vectorize did not finish. Run vectorize again.")
+        raise StepNeeded("vectorize did not finish", "vectorize")
     pngs = {png.stem: png for png in paths.generate_dir.glob("U+*.png")}
     untraced = [
         stem
@@ -40,15 +43,15 @@ def current_outlines(paths: RunPaths) -> dict[int, Path]:
         if stem not in svgs or svgs[stem].stat().st_mtime_ns < png.stat().st_mtime_ns
     ]
     if untraced:
-        raise ValueError(
-            f"{len(untraced):,} glyphs were drawn after the last tracing. Run "
-            "vectorize first."
+        raise StepNeeded(
+            f"{plural(len(untraced), 'glyph')} drawn after the last tracing",
+            "vectorize",
         )
     if alone := svgs.keys() - pngs.keys():
         warn(
             "package",
-            f"{len(alone):,} outlines have no glyph image and are added as "
-            "they are. Delete their SVGs to leave them out.",
+            f"{plural(len(alone), 'outline')} without a glyph image, added as they "
+            "are: delete their SVGs to leave them out",
         )
     return {int(stem.removeprefix("U+"), base=16): svg for stem, svg in svgs.items()}
 

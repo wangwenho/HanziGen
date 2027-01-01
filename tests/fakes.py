@@ -62,7 +62,8 @@ class FakeFid(torch.nn.Module):
         self.counts = {True: 0, False: 0}
 
     def update(self, images: torch.Tensor, real: bool) -> None:
-        assert images.min() >= 0 and images.max() <= 1, "FID takes images in [0, 1]"
+        assert images.min() >= 0, "FID takes images in [0, 1]"
+        assert images.max() <= 1, "FID takes images in [0, 1]"
         assert images.shape[1] == 3, "FID takes RGB images"
         self.sums[real] += images.sum().item()
         self.counts[real] += images.numel()
