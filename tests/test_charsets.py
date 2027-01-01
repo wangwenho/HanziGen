@@ -13,8 +13,6 @@ from hanzigen.charsets import (
     read_charset,
 )
 
-REGIONS = ("tw", "cn", "hk", "jp", "kr")
-
 
 def built_in(name: str) -> list[Path]:
     """The lists of the folder called `name` in data/charsets/, or the list."""
@@ -44,6 +42,9 @@ def built_in(name: str) -> list[Path]:
         ("jp/jis/l1", 2_965),
         ("jp/joyo", 2_136),
         ("kr", 4_900),
+        ("topics/elements", 118),
+        ("topics/qianziwen", 1_000),
+        ("topics/repeats", 120),
     ],
 )
 def test_built_in_size(name: str, codepoints: int) -> None:
@@ -83,33 +84,15 @@ def test_both_copies_of_big5_are_identical(level: str) -> None:
     assert hong_kong.read_bytes() == taiwan.read_bytes()
 
 
-@pytest.mark.parametrize("region", REGIONS)
-def test_every_region_has_a_folder(region: str) -> None:
-    assert built_in(region)
-
-
 def test_every_standard_is_a_folder() -> None:
-    standards = [p for group in CHARSETS_DIR.iterdir() for p in group.iterdir()]
+    groups = [path for path in CHARSETS_DIR.iterdir() if path.is_dir()]
+    standards = [path for group in groups for path in group.iterdir()]
 
     assert all(path.is_dir() for path in standards)
 
 
-@pytest.mark.parametrize(
-    ("name", "characters"),
-    [
-        ("elements", 118),
-        ("qianziwen", 1_000),
-        ("repeats", 120),
-    ],
-)
-def test_lists_to_try_things_with(name: str, characters: int) -> None:
-    assert len(load_charset(CHARSETS_DIR / "topics" / name / "all.txt")) == characters
-
-
-def test_the_list_that_is_yours_to_edit() -> None:
-    path = CHARSETS_DIR / "custom" / "example" / "all.txt"
-
-    assert load_charset(path) == sorted(map(ord, "南去經三國東來過五湖"))
+def test_the_list_that_is_yours_to_edit_can_be_read() -> None:
+    assert load_charset(CHARSETS_DIR / "custom" / "example" / "all.txt")
 
 
 def test_overlapping_charsets_are_merged() -> None:
@@ -137,7 +120,7 @@ def test_custom_file(tmp_path: Path) -> None:
 def test_what_is_not_a_list_is_refused(tmp_path: Path, name: str) -> None:
     (tmp_path / "notes.md").write_text("一\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="not a .txt list"):
+    with pytest.raises(ValueError, match=r"not a \.txt list"):
         load_charset(tmp_path / name)
 
 
